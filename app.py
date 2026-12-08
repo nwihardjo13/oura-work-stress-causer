@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 import streamlit as st
 
 import fetch_data
@@ -235,79 +234,37 @@ def make_stress_chart(daily: pd.DataFrame) -> go.Figure:
 
 
 def make_hr_chart(hr: pd.DataFrame, meetings: pd.DataFrame, selected: date) -> go.Figure:
-    # Keep pulse and work context aligned, while giving events their own tidy timeline lanes.
+    # Keep this focused on the workday; users can still choose the date above.
     day_start = datetime.combine(selected, time(7, 0), TZ)
     day_end = datetime.combine(selected, time(19, 0), TZ)
     subset = hr[(hr["timestamp"] >= day_start) & (hr["timestamp"] < day_end)]
-    if subset.empty:
-        bpm_range = [40, 120]
-    else:
-        bpm_min, bpm_max = float(subset["bpm"].min()), float(subset["bpm"].max())
-        bpm_padding = max(6, (bpm_max - bpm_min) * .15)
-        bpm_range = [max(30, bpm_min - bpm_padding), bpm_max + bpm_padding]
-    day_events = meetings[(meetings["start_at"] < day_end) & (meetings["end_at"] > day_start)] if not meetings.empty else meetings
-    fig = make_subplots(
-        rows=2, cols=1, shared_xaxes=True, vertical_spacing=.025,
-        row_heights=[.78, .22],
-    )
+    fig = go.Figure()
     if not subset.empty:
         fig.add_trace(go.Scatter(
             x=subset["timestamp"], y=subset["bpm"], mode="lines",
             line=dict(color="#a78bfa", width=2.4), name="Heart rate",
             fill="tozeroy", fillcolor="rgba(167,139,250,.10)",
             hovertemplate="%{x|%H:%M}<br>%{y:.0f} bpm<extra></extra>",
-        ), row=1, col=1)
-
-    colors = {"calendar": "#67e8f9", "github": "#a78bfa", "slack": "#fb7185"}
-    lanes = {"calendar": 0, "github": 1, "slack": 2}
-    activity = {"calendar": [], "github": [], "slack": []}
-    for lane, tint in ((0, "rgba(103,232,249,.035)"), (1, "rgba(167,139,250,.035)"), (2, "rgba(251,113,133,.035)")):
-        fig.add_hrect(y0=lane - .5, y1=lane + .5, fillcolor=tint, line_width=0, layer="below", row=2, col=1)
-    for _, event in day_events.iterrows():
-        provider = str(event.get("provider", "manual"))
-        lane = provider if provider in {"github", "slack"} else "calendar"
-        start = max(event["start_at"], day_start)
-        end = min(event["end_at"], day_end)
-        title = str(event.get("topic") or ("Calendar event" if lane == "calendar" else "Activity"))
-        people = str(event.get("people") or "No people listed")
-        activity[lane].append((start, end, title, people))
-
-    # Meetings are quiet duration bars; commits and replies are distinct time-stamped marks.
-    for start, end, title, people in activity["calendar"]:
-        fig.add_trace(go.Scatter(
-            x=[start, end], y=[lanes["calendar"]] * 2, mode="lines",
-            line=dict(color=colors["calendar"], width=8), name="Calendar",
-            customdata=[[title, people], [title, people]],
-            hovertemplate="<b>%{customdata[0]}</b><br>%{x|%H:%M}<br>%{customdata[1]}<extra>Calendar</extra>",
-            showlegend=False,
-        ), row=2, col=1)
-
-    for provider, symbol, name in (("github", "diamond", "GHE"), ("slack", "circle", "Slack")):
-        items = activity[provider]
-        if items:
-            times = [item[0] for item in items]
-            offsets = [((index % 5) - 2) * .065 for index in range(len(items))]
-            fig.add_trace(go.Scatter(
-                x=times, y=[lanes[provider] + offset for offset in offsets], mode="markers", name=name,
-                marker=dict(color=colors[provider], size=10, symbol=symbol,
-                            line=dict(color="#0b0d14", width=2)),
-                customdata=[[item[2], item[3]] for item in items],
-                hovertemplate="<b>%{customdata[0]}</b><br>%{x|%H:%M}<br>%{customdata[1]}<extra>" + name + "</extra>",
-                showlegend=False,
-            ), row=2, col=1)
-
+        ))
+    day_meetings = meetings[(meetings["start_at"] < day_end) & (meetings["end_at"] > day_start)] if not meetings.empty else meetings
+    for index, (_, meeting) in enumerate(day_meetings.iterrows()):
+        start, end = max(meeting["start_at"], day_start), min(meeting["end_at"], day_end)
+        provider = meeting.get("provider", "manual")
+        if provider in {"github", "slack"}:
+            if index < 16:
+                fig.add_vline(x=start, line_color="#fb7185" if provider == "slack" else "#67e8f9",
+                              line_dash="dot", opacity=.55, line_width=1)
+            continue
+        title = html.escape(str(meeting.get("topic") or "Meeting"))[:70]
+        fig.add_vrect(x0=start, x1=end, fillcolor="#67e8f9", opacity=.12, line_width=0,
+                      annotation_text=title, annotation_position="top left", annotation_font_color="#a5f3fc")
     fig.update_layout(
-        height=370, autosize=True, margin=dict(l=82, r=8, t=12, b=12),
+        height=330, autosize=True, margin=dict(l=8, r=8, t=30, b=8),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         font=dict(color="#adb5c8", family="Inter, system-ui, sans-serif", size=11),
-        hoverlabel=dict(bgcolor="#151925", bordercolor="#343b4f", font_color="#e8eaf0"),
-        xaxis=dict(range=[day_start, day_end], showticklabels=False, showgrid=False, zeroline=False),
-        xaxis2=dict(range=[day_start, day_end], tickformat="%H:%M", dtick=7_200_000,
-                    automargin=True, showgrid=False, linecolor="#31384b", tickfont=dict(size=10)),
-        yaxis=dict(title="bpm", range=bpm_range, gridcolor="#282f40", zeroline=False, automargin=True),
-        yaxis2=dict(range=[-.55, 2.55], tickmode="array", tickvals=[0, 1, 2],
-                    ticktext=["CALENDAR", "GHE", "SLACK"], tickfont=dict(size=9, color="#9ba3b5"),
-                    showgrid=False, zeroline=False, showline=False, fixedrange=True),
+        xaxis=dict(range=[day_start, day_end], tickformat="%H:%M", dtick=7_200_000, automargin=True,
+                   showgrid=False, linecolor="#31384b", tickfont=dict(size=10)),
+        yaxis=dict(title="bpm", gridcolor="#282f40", zeroline=False),
         showlegend=False,
     )
     return fig
@@ -595,7 +552,7 @@ if not daily.empty:
     with note_col:
         with st.container(border=True):
             st.markdown("#### The pulse plot thickens")
-            st.markdown("A spike could be a meeting, a sprint to the kettle, or your body freelancing. The little timeline pins meetings, commits, and replies to the same clock. Hover a mark for its details.")
+            st.markdown("A spike could be a meeting, a sprint to the kettle, or your body freelancing. Shaded blocks show calendar cameos; compare the timestamps and inspect the suspects.")
             st.markdown(f"<div class='section-kicker'>TODAY'S SUSPECTS · {selected_day:%b %d}</div>", unsafe_allow_html=True)
             selected_meetings = meetings[meetings["start_at"].dt.date == selected_day] if not meetings.empty else pd.DataFrame()
             if selected_meetings.empty:
