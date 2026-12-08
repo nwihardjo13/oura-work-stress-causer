@@ -242,24 +242,48 @@ with st.sidebar:
     st.markdown('<div class="section-kicker">Connections</div>', unsafe_allow_html=True)
     fetch_data.load_dotenv()
     token_exists = fetch_data.TOKEN_FILE.exists()
-    source_badge("Oura Ring", "TOKEN SAVED" if token_exists else "SET UP NEEDED")
+    client_id = os.getenv("OURA_CLIENT_ID", "")
+    client_secret = os.getenv("OURA_CLIENT_SECRET", "")
+    credentials_ready = bool(client_id and client_secret and "replace_me" not in (client_id.lower(), client_secret.lower()))
+    source_badge("Oura Ring", "TOKEN SAVED" if token_exists else "READY TO CONNECT" if credentials_ready else "SET UP NEEDED")
     source_badge("Google Calendar", "NOT CONNECTED")
     source_badge("GitHub / GHE", "NOT CONNECTED")
     source_badge("Slack", "NOT CONNECTED")
     st.markdown("<br>", unsafe_allow_html=True)
     sync_days = st.selectbox("Sync window", [7, 14, 30, 60, 90], index=2, format_func=lambda n: f"Last {n} days")
-    sync_clicked = st.button("Sync Oura now", use_container_width=True, disabled=not token_exists)
-    if not token_exists:
-        st.caption("Add OURA_CLIENT_ID and OURA_CLIENT_SECRET to `.env`, then run the one-time Oura authorization.")
+    sync_clicked = st.button("Sync Oura now", use_container_width=True, disabled=not credentials_ready)
+    if not credentials_ready:
+        st.caption("First add your Oura app's client ID and secret to `.env`.")
+    elif not token_exists:
+        st.caption("First sync opens Oura so you can authorize access, then loads your data.")
 
 if sync_clicked:
-    with st.spinner("Syncing Oura stress and heart-rate samples…"):
+    try:
+        def authorize_oura() -> None:
+            fetch_data.authorize(
+                os.getenv("OURA_CLIENT_ID", ""),
+                os.getenv("OURA_CLIENT_SECRET", ""),
+                os.getenv("OURA_REDIRECT_URI", "http://localhost:8765/callback"),
+                os.getenv("OURA_SCOPES", "*"),
+            )
+
+        if not token_exists:
+            with st.spinner("Opening Oura authorization… finish the consent step in your browser."):
+                authorize_oura()
+
         try:
-            daily_count, hr_count = sync_oura(sync_days)
-            st.success(f"Synced {daily_count} daily summaries and {hr_count:,} heart-rate samples.")
-            st.rerun()
-        except Exception as exc:
-            st.error(str(exc))
+            with st.spinner("Syncing Oura stress and heart-rate samples…"):
+                daily_count, hr_count = sync_oura(sync_days)
+        except fetch_data.OuraReauthorizationRequired:
+            with st.spinner("Oura needs you to authorize again…"):
+                authorize_oura()
+            with st.spinner("Syncing Oura stress and heart-rate samples…"):
+                daily_count, hr_count = sync_oura(sync_days)
+
+        st.success(f"Synced {daily_count} daily summaries and {hr_count:,} heart-rate samples.")
+        st.rerun()
+    except Exception as exc:
+        st.error(str(exc))
 
 if view == "Sample dashboard":
     daily, hr, meetings = sample_data()

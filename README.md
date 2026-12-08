@@ -16,17 +16,9 @@ The first launch creates a `.venv` and installs the dashboard packages. Open [ht
 1. Register an OAuth application in the [Oura developer portal](https://developer.ouraring.com/).
 2. Add this exact redirect URI to the application: `http://localhost:8765/callback`.
 3. Copy `.env.example` to `.env` and fill in `OURA_CLIENT_ID` and `OURA_CLIENT_SECRET`. The example requests all scopes Oura offers; you can narrow `OURA_SCOPES` if preferred.
-4. Run the one-time authorization flow in a terminal:
+4. Start the dashboard and choose **My Oura data**, then click **Sync Oura now**. The first click opens Oura consent in your browser, saves tokens locally, and syncs your data when you return. Later clicks just sync. Choose a window from 7 to 90 days. The dashboard fetches daily stress summaries and timestamped heart-rate samples.
 
-   ```bash
-   python3 fetch_data.py --auth
-   ```
-
-   On Windows, use `py fetch_data.py --auth`. A browser opens for Oura consent and the local callback stores tokens in `token.json`.
-
-5. Start the dashboard and choose **My Oura data**, then click **Sync Oura now**. Choose a window from 7 to 90 days. The dashboard fetches daily stress summaries and timestamped heart-rate samples.
-
-The dashboard launcher installs packages inside `.venv`. The OAuth fetcher itself uses only the Python standard library. Its standalone CLI can also fetch data directly; run `python3 fetch_data.py --help` for options. For example:
+The dashboard launcher installs packages inside `.venv`. The OAuth fetcher itself uses only the Python standard library. You can still run its standalone CLI authorization with `python3 fetch_data.py --auth` (`py fetch_data.py --auth` on Windows); run `python3 fetch_data.py --help` for fetch options. For example:
 
 ```bash
 python3 fetch_data.py --start-date 2026-12-01 --end-date 2026-12-07

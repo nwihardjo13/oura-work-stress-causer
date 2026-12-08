@@ -20,6 +20,16 @@ BASE_URL = "https://api.ouraring.com/v2/usercollection"
 AUTHORIZE_URL = "https://developer.ouraring.com/authorize"
 TOKEN_URL = "https://api.ouraring.com/oauth/token"
 TOKEN_FILE = Path("token.json")
+
+
+class OuraOAuthError(RuntimeError):
+    """OAuth setup or token operation failed."""
+
+
+class OuraReauthorizationRequired(OuraOAuthError):
+    """The saved refresh token was rejected and consent must be renewed."""
+
+
 def load_dotenv() -> None:
     """Load simple KEY=value entries from .env without overriding the shell."""
     env_file = Path(".env")
@@ -93,9 +103,9 @@ def save_token(token: dict) -> None:
 def authorize(client_id: str, client_secret: str, redirect_uri: str, scopes: str) -> None:
     parsed = urlparse(redirect_uri)
     if parsed.scheme != "http" or parsed.hostname not in {"localhost", "127.0.0.1"}:
-        raise SystemExit("OURA_REDIRECT_URI must use http://localhost or http://127.0.0.1")
+        raise OuraOAuthError("OURA_REDIRECT_URI must use http://localhost or http://127.0.0.1")
     if not parsed.port or not parsed.path:
-        raise SystemExit("OURA_REDIRECT_URI must include a port and callback path")
+        raise OuraOAuthError("OURA_REDIRECT_URI must include a port and callback path")
 
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
@@ -118,7 +128,10 @@ def authorize(client_id: str, client_secret: str, redirect_uri: str, scopes: str
         def do_GET(self):  # noqa: N802
             query = parse_qs(urlparse(self.path).query)
             result.update({key: values[0] for key, values in query.items() if values})
-            body = b"Authorization received. Return to the terminal."
+            if query.get("code"):
+                body = b"Oura authorized. Return to your dashboard to finish syncing."
+            else:
+                body = b"Oura authorization did not complete. Return to your dashboard for details."
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -136,11 +149,11 @@ def authorize(client_id: str, client_secret: str, redirect_uri: str, scopes: str
     server.server_close()
 
     if result.get("state") != state:
-        raise SystemExit("OAuth state check failed or authorization timed out; try again.")
+        raise OuraOAuthError("OAuth state check failed or authorization timed out; try again.")
     if result.get("error"):
-        raise SystemExit(f"Oura authorization failed: {result['error']}")
+        raise OuraOAuthError(f"Oura authorization failed: {result['error']}")
     if not result.get("code"):
-        raise SystemExit("Oura did not return an authorization code.")
+        raise OuraOAuthError("Oura did not return an authorization code.")
 
     status, token = request_json(
         TOKEN_URL,
@@ -154,7 +167,7 @@ def authorize(client_id: str, client_secret: str, redirect_uri: str, scopes: str
         },
     )
     if status >= 400:
-        raise SystemExit(f"OAuth token exchange failed (HTTP {status}): {token}")
+        raise OuraOAuthError(f"OAuth token exchange failed (HTTP {status}): {token}")
     token["expires_at"] = int(time.time()) + int(token.get("expires_in", 0))
     save_token(token)
     print(f"OAuth tokens saved to {TOKEN_FILE} (excluded from Git).")
@@ -162,7 +175,7 @@ def authorize(client_id: str, client_secret: str, redirect_uri: str, scopes: str
 
 def get_access_token(client_id: str, client_secret: str) -> str:
     if not TOKEN_FILE.exists():
-        raise SystemExit("No OAuth token found. Run: python fetch_data.py --auth")
+        raise OuraOAuthError("No OAuth token found. Connect Oura from the dashboard first.")
     token = json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
     if int(token.get("expires_at", 0)) <= int(time.time()) + 60:
         status, refreshed = request_json(
@@ -174,8 +187,10 @@ def get_access_token(client_id: str, client_secret: str) -> str:
                 "client_secret": client_secret,
             },
         )
+        if status in (400, 401):
+            raise OuraReauthorizationRequired(f"Oura rejected the saved refresh token (HTTP {status}); authorize again.")
         if status >= 400:
-            raise SystemExit(f"OAuth token refresh failed (HTTP {status}): {refreshed}; run --auth again")
+            raise OuraOAuthError(f"OAuth token refresh failed (HTTP {status}): {refreshed}")
         token = refreshed
         token["expires_at"] = int(time.time()) + int(token.get("expires_in", 0))
         # Oura refresh tokens are single-use, so persist the replacement promptly.
@@ -207,14 +222,20 @@ def main() -> int:
     if not client_id or not client_secret or "replace_me" in (client_id, client_secret):
         parser.error("Set OURA_CLIENT_ID and OURA_CLIENT_SECRET in .env (see .env.example)")
     if args.auth:
-        authorize(
-            client_id, client_secret,
-            os.getenv("OURA_REDIRECT_URI", "http://localhost:8765/callback"),
-            os.getenv("OURA_SCOPES", "*"),
-        )
+        try:
+            authorize(
+                client_id, client_secret,
+                os.getenv("OURA_REDIRECT_URI", "http://localhost:8765/callback"),
+                os.getenv("OURA_SCOPES", "*"),
+            )
+        except OuraOAuthError as exc:
+            parser.exit(1, f"Error: {exc}\n")
         return 0
 
-    access_token = get_access_token(client_id, client_secret)
+    try:
+        access_token = get_access_token(client_id, client_secret)
+    except OuraOAuthError as exc:
+        parser.exit(1, f"Error: {exc}\n")
     date_params = {key: value for key, value in (
         ("start_date", args.start_date), ("end_date", args.end_date)
     ) if value}
