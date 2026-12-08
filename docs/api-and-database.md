@@ -1,6 +1,6 @@
 # API and database reference
 
-This document describes the integrations and schema implemented in the current local dashboard. Google Calendar, GitHub/GHE, and Slack are shown as connection placeholders; their APIs are not called and their data is not stored yet.
+This document describes the provider flows and schema implemented in the local dashboard. Google Calendar, GitHub Enterprise Server, and Slack OAuth credentials and tokens are saved in the private, Git-ignored `connection_settings.json`. Oura tokens remain in `token.json`. All imports are manual, started with dashboard buttons; there is no hosted backend or background worker.
 
 ## Oura API
 
@@ -13,20 +13,36 @@ The app uses Oura API v2 collection endpoints with OAuth 2.0 authorization-code 
 
 Requests use `Authorization: Bearer <access_token>`. Collection pages are accumulated using Oura's `next_token` query parameter until no next token is returned. Repeated pagination tokens and unsuccessful HTTP responses are treated as errors instead of silently accepting partial results. Sync inserts or replaces rows by their stable date or timestamp key.
 
-### OAuth lifecycle
+### Oura OAuth lifecycle
 
-1. The dashboard saves the user's Oura client ID, client secret, callback URL, and scope preference in the ignored local file `connection_settings.json` (or reads the legacy `.env` values).
+1. The dashboard saves the user's Oura client ID, client secret, callback URL, and scope preference in `connection_settings.json` (or reads the legacy `.env` values).
 2. **Sync Oura now** opens `https://developer.ouraring.com/authorize` with `response_type=code`, a random `state`, and a PKCE S256 challenge. The local callback listener validates state before continuing.
 3. The authorization code and PKCE verifier are exchanged at `https://api.ouraring.com/oauth/token`.
-4. The access and refresh tokens are stored in `token.json`, excluded from Git. Expiring access tokens are refreshed at the same token endpoint; the replacement is saved immediately because refresh tokens are single-use. If refresh is rejected, the dashboard starts consent again.
+4. Expiring access tokens are refreshed at the same token endpoint; the replacement is saved immediately because refresh tokens are single-use. If refresh is rejected, the dashboard starts consent again.
 
-The default local callback is `http://localhost:8765/callback`. Oura must have that exact callback registered on the OAuth application. The dashboard's `*` scope setting means “omit the `scope` parameter,” which asks Oura for all scopes available to that app/user; the literal asterisk is never sent. Use a narrower space-separated scope list if preferred. Data access is still subject to the scopes approved by Oura.
+The default callback is `http://localhost:8765/callback`. Oura must have that exact callback registered. The dashboard's `*` scope setting means “omit the `scope` parameter,” which asks Oura for all scopes available to that app/user; the literal asterisk is never sent.
 
-The command-line fetcher in `fetch_data.py` also exposes selected resource downloads. It writes response JSON to `data/`, which is ignored by Git. The dashboard itself currently syncs `daily_stress` and `heartrate`.
+## Work-context APIs
+
+Every connector uses a local authorization-code callback, validates OAuth `state`, exchanges the authorization code from the user's browser, and stores the resulting token with the app credentials in `connection_settings.json`. Credentials and provider content remain on the local computer.
+
+| Provider | Authorization and API | Callback / access requested | Imported data |
+| --- | --- | --- | --- |
+| Google Calendar | Google OAuth; `GET https://www.googleapis.com/calendar/v3/calendars/primary/events` | `http://localhost:8766/google/callback`; `calendar.events.readonly` | Primary calendar event title, time window, attendee names/emails, and link |
+| GitHub Enterprise Server | Instance OAuth; REST API at `{instance}/api/v3` | `http://localhost:8767/github/callback`; GitHub App with repository Metadata and Contents read-only permissions, installed only on selected repos | Selected repositories' commit message, author, timestamp, SHA-derived ID, and URL |
+| Slack | Slack OAuth v2; `conversations.list`, `conversations.history`, `conversations.replies`, `users.list` | Public HTTPS redirect ending `/slack/callback`, forwarded to local port 8768; bot scopes `channels:read`, `channels:history`, `groups:read`, `groups:history`, `users:read` | Only selected channels the bot has joined; message text, author, channel, timestamp, thread replies, and permalink |
+
+Google Calendar sync reads the primary calendar for the selected 7–90 day window. Google must have Calendar API enabled and the OAuth callback registered. For a consent screen in testing mode, add the account as a test user.
+
+For GHE, enter the instance origin (for example `https://ghe.example.com`). The dashboard lists repositories accessible to the GitHub App user token; the user selects which repositories are synced. GitHub App repository permissions should remain read-only.
+
+Slack requires an HTTPS redirect URL. Run an HTTPS tunnel that forwards to `http://localhost:8768`, register its full URL ending `/slack/callback` in Slack, and enter the same URL in the dashboard. Keep the tunnel running during authorization. Slack workspace policy may require admin approval. Invite the bot to each channel before loading/selecting channels. Message text can be sensitive; select only channels needed for the analysis.
+
+Access tokens that include expiry and refresh tokens are refreshed before API calls. APIs are called from the local Python process; no application API routes are exposed. The separate `fetch_data.py` Oura CLI writes response JSON to ignored `data/`.
 
 ## SQLite schema
 
-The app creates `oura_work_stress.db` in the repository directory. SQLite tables are created by `connect_db()` in `app.py`.
+The app creates `oura_work_stress.db` in the repository directory. Tables are created by `connect_db()` in `app.py`.
 
 ### `daily_stress`
 
@@ -45,7 +61,7 @@ The app creates `oura_work_stress.db` in the repository directory. SQLite tables
 | `bpm` | `REAL NOT NULL` | Beats per minute |
 | `source` | `TEXT` | Oura sample source, nullable |
 
-For display, timestamps are parsed as UTC and converted to `Europe/London`. The samples may have gaps; the app does not interpolate them.
+For display, timestamps are parsed as UTC and converted to `Europe/London`. Samples can have gaps; the app does not interpolate them.
 
 ### `meeting_context`
 
@@ -57,19 +73,37 @@ For display, timestamps are parsed as UTC and converted to `Europe/London`. The 
 | `people` | `TEXT NOT NULL DEFAULT ''` | User-entered attendee names or local aliases, comma-separated |
 | `topic` | `TEXT NOT NULL DEFAULT ''` | User-entered meeting topic or feature label |
 
-This table is currently populated by the dashboard's manual meeting-context form. No calendar attendee list is imported.
+This is populated by the dashboard's manual meeting-context form.
+
+### `work_context`
+
+| Column | SQLite type | Meaning |
+| --- | --- | --- |
+| `provider` | `TEXT NOT NULL` | Source: `google`, `github`, or `slack` |
+| `external_id` | `TEXT NOT NULL` | Provider-derived stable record key |
+| `start_at` | `TEXT NOT NULL` | Event/activity time as ISO 8601 text |
+| `end_at` | `TEXT NOT NULL` | Event end time; point activities use a short display window |
+| `people` | `TEXT NOT NULL DEFAULT ''` | Attendee, commit author, or Slack author |
+| `topic` | `TEXT NOT NULL DEFAULT ''` | Event title, repository + commit subject, or channel + message excerpt |
+| `details` | `TEXT NOT NULL DEFAULT ''` | Additional local context; Slack message body is retained here |
+| `url` | `TEXT NOT NULL DEFAULT ''` | Provider link, when available |
+| `synced_at` | `TEXT NOT NULL` | Import timestamp in UTC |
+
+The composite primary key is `(provider, external_id)`, allowing later syncs to update a record in place.
 
 ### `sync_meta`
 
 | Column | SQLite type | Meaning |
 | --- | --- | --- |
-| `key` | `TEXT PRIMARY KEY` | Metadata key; currently `last_sync` |
-| `value` | `TEXT NOT NULL` | Metadata value; `last_sync` is an ISO 8601 UTC timestamp |
+| `key` | `TEXT PRIMARY KEY` | Metadata key; currently `last_sync` for Oura |
+| `value` | `TEXT NOT NULL` | Metadata value; Oura `last_sync` is an ISO 8601 UTC timestamp |
 
-## Connector roadmap and correlation model
+## Correlation model
 
-The app currently correlates visually: heart-rate timestamps are plotted alongside manually entered meeting windows; daily Oura stress and recovery summaries are shown by date. There is no automated causal or statistical attribution.
+The dashboard overlays Calendar event windows and point-in-time GitHub/Slack activity against Oura heart-rate samples. Daily Oura stress and recovery are shown by date. It does not make causal or statistical attributions. Keep provider records local and choose narrow repository/channel selections.
 
-When connectors are implemented, a practical next step is to normalize Calendar events, GitHub/GHE activity, and explicitly selected Slack metadata into source tables, then derive time-bounded context windows for comparison with Oura samples. Keep raw imported records and provider IDs so syncs can upsert without losing provenance. GHE should accept a configurable server base URL rather than assuming `github.com`. Limit Slack imports to approved channels and only the metadata needed for the user's analysis. Any new tables and OAuth credential handling should be documented here when implemented.
+## Provider documentation
 
-No API routes are currently exposed: Streamlit is the local UI, and the Python app calls Oura directly from the user's machine.
+- [Google OAuth web-server flow](https://developers.google.com/identity/protocols/oauth2/web-server) and [Calendar authorization scopes](https://developers.google.com/workspace/calendar/api/auth)
+- [GitHub Enterprise Server OAuth apps and GitHub Apps](https://docs.github.com/en/enterprise-server%403.19/apps/oauth-apps/building-oauth-apps)
+- [Slack OAuth installation flow](https://docs.slack.dev/authentication/installing-with-oauth/)

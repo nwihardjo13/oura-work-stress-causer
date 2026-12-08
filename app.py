@@ -15,6 +15,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import fetch_data
+import work_connectors
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = ROOT / "oura_work_stress.db"
@@ -26,36 +27,37 @@ st.set_page_config(page_title="Signal | Oura workday", page_icon="◌", layout="
 st.markdown(
     """
     <style>
-    :root { --ink:#e8eee9; --muted:#95a39b; --panel:#151d19; --line:#26352d; --lime:#c4f16b; --mint:#70d8b0; --amber:#f2a96e; }
+    :root { --ink:#e8eaf0; --muted:#9ba3b5; --panel:#11141c; --line:#2a3040; --cyan:#67e8f9; --violet:#a78bfa; --coral:#fb7185; }
     html, body, [class*="css"] { font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
-    .stApp { background: radial-gradient(ellipse at 78% 0%, rgba(75,116,79,.16), transparent 34%), #0c110e; color:var(--ink); }
+    .stApp { background: radial-gradient(ellipse at 82% 0%, rgba(124,58,237,.14), transparent 38%), linear-gradient(rgba(120,132,160,.035) 1px,transparent 1px), linear-gradient(90deg,rgba(120,132,160,.035) 1px,transparent 1px), linear-gradient(180deg,#080a0f,#0b0d14 55%,#080a0f); background-size:auto,36px 36px,36px 36px,auto; color:var(--ink); }
     [data-testid="stHeader"] { background:transparent; }
-    [data-testid="stSidebar"] { background:#101713; border-right:1px solid #223028; }
+    [data-testid="stSidebar"] { background:#0b0e15; border-right:1px solid #222838; }
     [data-testid="stSidebar"] * { color:var(--ink); }
     .block-container { max-width:1420px; padding-top:2.1rem; padding-bottom:3rem; }
     h1,h2,h3 { letter-spacing:-.045em; color:var(--ink); }
-    .eyebrow { color:var(--lime); font:500 11px ui-monospace, SFMono-Regular, monospace; letter-spacing:.16em; text-transform:uppercase; }
+    .eyebrow { color:var(--cyan); font:500 11px ui-monospace, SFMono-Regular, monospace; letter-spacing:.16em; text-transform:uppercase; }
     .hero-title { font-size:clamp(32px,4vw,54px); font-weight:700; line-height:1.05; letter-spacing:-.06em; margin:.45rem 0 .55rem; }
     .hero-copy { color:var(--muted); font-size:14px; max-width:650px; line-height:1.6; }
-    .status-pill { display:inline-flex; align-items:center; gap:8px; border:1px solid #34473a; background:#15221a; border-radius:999px; padding:8px 12px; color:#c9d7cc; font:11px ui-monospace, SFMono-Regular, monospace; }
-    .status-dot { width:7px; height:7px; border-radius:50%; background:var(--lime); box-shadow:0 0 12px #c4f16b77; display:inline-block; }
-    .section-kicker { color:#92a198; font:500 11px ui-monospace, SFMono-Regular, monospace; letter-spacing:.12em; text-transform:uppercase; margin:1.1rem 0 .55rem; }
-    [data-testid="stMetric"] { background:linear-gradient(145deg,#17211b,#121a15); border:1px solid #28372e; border-radius:15px; padding:17px 19px; min-height:120px; }
-    [data-testid="stMetricLabel"] { color:#9dac9f; font:11px ui-monospace, SFMono-Regular, monospace; text-transform:uppercase; letter-spacing:.09em; }
-    [data-testid="stMetricValue"] { color:#eef3ed; letter-spacing:-.05em; font-weight:700; }
+    .status-pill { display:inline-flex; align-items:center; gap:8px; border:1px solid #354056; background:#131824; border-radius:999px; padding:8px 12px; color:#d7dbea; font:11px ui-monospace, SFMono-Regular, monospace; }
+    .status-dot { width:7px; height:7px; border-radius:50%; background:var(--cyan); box-shadow:0 0 12px #67e8f977; display:inline-block; }
+    .section-kicker { color:#9ba3b5; font:500 11px ui-monospace, SFMono-Regular, monospace; letter-spacing:.12em; text-transform:uppercase; margin:1.1rem 0 .55rem; }
+    [data-testid="stMetric"] { background:linear-gradient(145deg,#141924,#0e1119); border:1px solid #2a3040; border-radius:15px; padding:17px 19px; min-height:120px; }
+    [data-testid="stMetricLabel"] { color:#a2abc0; font:11px ui-monospace, SFMono-Regular, monospace; text-transform:uppercase; letter-spacing:.09em; }
+    [data-testid="stMetricValue"] { color:#eef0f7; letter-spacing:-.05em; font-weight:700; }
     [data-testid="stMetricDelta"] { font:11px ui-monospace, SFMono-Regular, monospace; }
-    [data-testid="stVerticalBlockBorderWrapper"] { border-color:#28372e !important; border-radius:16px !important; background:rgba(19,27,22,.76); }
-    div[data-testid="stButton"] button { border-radius:10px; border:1px solid #b7e95f; background:#c4f16b; color:#10170f; font-weight:800; min-height:42px; }
-    div[data-testid="stButton"] button:hover { background:#d3ff85; border-color:#d3ff85; color:#10170f; }
-    div[data-testid="stFormSubmitButton"] button { border-radius:9px; border:1px solid #b7e95f; background:#c4f16b; color:#10170f; font-weight:800; }
-    .stTabs [data-baseweb="tab-list"] { gap:8px; border-bottom:1px solid #26352d; }
-    .stTabs [data-baseweb="tab"] { color:#95a39b; font-size:13px; padding:12px 16px; }
-    .stTabs [aria-selected="true"] { color:#d5f58e !important; }
-    .hint { color:#95a39b; font-size:12px; line-height:1.55; }
-    .demo-banner { border:1px solid #5b482c; background:#2b2115; color:#f2c083; padding:10px 14px; border-radius:10px; font:12px ui-monospace, SFMono-Regular, monospace; margin:12px 0 18px; }
-    .source-row { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid #26352d; font-size:12px; }
-    .source-state { color:#9dac9f; font:10px ui-monospace, SFMono-Regular, monospace; }
-    .stCaption { color:#8d9b92 !important; }
+    [data-testid="stVerticalBlockBorderWrapper"] { border-color:#2a3040 !important; border-radius:16px !important; background:rgba(15,18,27,.88); }
+    div[data-testid="stButton"] button { border-radius:10px; border:1px solid #67e8f9; background:#67e8f9; color:#081016; font-weight:800; min-height:42px; }
+    div[data-testid="stButton"] button:hover { background:#a5f3fc; border-color:#a5f3fc; color:#081016; }
+    div[data-testid="stFormSubmitButton"] button { border-radius:9px; border:1px solid #67e8f9; background:#67e8f9; color:#081016; font-weight:800; }
+    .stTabs [data-baseweb="tab-list"] { gap:8px; border-bottom:1px solid #2a3040; }
+    .stTabs [data-baseweb="tab"] { color:#9ba3b5; font-size:13px; padding:12px 16px; }
+    .stTabs [aria-selected="true"] { color:#67e8f9 !important; }
+    .hint { color:#a0a8bb; font-size:12px; line-height:1.55; }
+    .demo-banner { border:1px solid #55446f; background:#1c1728; color:#c4b5fd; padding:10px 14px; border-radius:10px; font:12px ui-monospace, SFMono-Regular, monospace; margin:12px 0 18px; }
+    .source-row { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid #2a3040; font-size:12px; }
+    .source-state { color:#a2abc0; font:10px ui-monospace, SFMono-Regular, monospace; }
+    .stCaption { color:#9ba3b5 !important; }
+    div[data-testid="stButton"] button:focus-visible, input:focus-visible { outline:2px solid #a78bfa; outline-offset:2px; }
     @media (max-width: 760px) { .block-container { padding:1.1rem 1rem 2rem; } .hero-title { font-size:36px; } }
     </style>
     """,
@@ -63,7 +65,7 @@ st.markdown(
 )
 
 
-def load_connection_settings() -> dict[str, str]:
+def load_connection_settings() -> dict:
     if not SETTINGS_PATH.exists():
         return {}
     try:
@@ -73,7 +75,7 @@ def load_connection_settings() -> dict[str, str]:
         return {}
 
 
-def save_connection_settings(settings: dict[str, str]) -> None:
+def save_connection_settings(settings: dict) -> None:
     temporary = SETTINGS_PATH.with_suffix(".tmp")
     temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
     temporary.chmod(0o600)
@@ -96,6 +98,13 @@ def connect_db() -> sqlite3.Connection:
             start_at TEXT NOT NULL, end_at TEXT NOT NULL,
             people TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS work_context (
+            provider TEXT NOT NULL, external_id TEXT NOT NULL,
+            start_at TEXT NOT NULL, end_at TEXT NOT NULL,
+            people TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL DEFAULT '',
+            details TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', synced_at TEXT NOT NULL,
+            PRIMARY KEY(provider, external_id)
+        );
         CREATE TABLE IF NOT EXISTS sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """
     )
@@ -107,7 +116,9 @@ def load_records() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, str | None
     with connect_db() as conn:
         daily = pd.read_sql_query("SELECT * FROM daily_stress ORDER BY day", conn)
         hr = pd.read_sql_query("SELECT * FROM heart_rate ORDER BY timestamp", conn)
-        meetings = pd.read_sql_query("SELECT * FROM meeting_context ORDER BY start_at", conn)
+        manual = pd.read_sql_query("SELECT 'manual' AS provider, CAST(id AS TEXT) AS external_id, start_at, end_at, people, topic, '' AS details, '' AS url FROM meeting_context", conn)
+        imported = pd.read_sql_query("SELECT provider, external_id, start_at, end_at, people, topic, details, url FROM work_context", conn)
+        meetings = pd.concat([manual, imported], ignore_index=True).sort_values("start_at") if not manual.empty or not imported.empty else pd.DataFrame(columns=["provider", "external_id", "start_at", "end_at", "people", "topic", "details", "url"])
         row = conn.execute("SELECT value FROM sync_meta WHERE key='last_sync'").fetchone()
     if not daily.empty:
         daily["day"] = pd.to_datetime(daily["day"])
@@ -172,7 +183,7 @@ def sample_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     for offset in [3, 1, 0]:
         day = today - timedelta(days=offset)
         for start, end, people, topic in today_events:
-            events.append({"id": len(events) + 1, "start_at": datetime.combine(day, start, TZ), "end_at": datetime.combine(day, end, TZ), "people": people, "topic": topic})
+            events.append({"id": len(events) + 1, "provider": "sample", "start_at": datetime.combine(day, start, TZ), "end_at": datetime.combine(day, end, TZ), "people": people, "topic": topic})
     hr_rows = []
     for i in range(24 * 12):
         ts = datetime.combine(today, time.min, TZ) + timedelta(minutes=i * 5)
@@ -194,24 +205,29 @@ def as_local(ts: pd.Timestamp | datetime) -> datetime:
 
 def make_stress_chart(daily: pd.DataFrame) -> go.Figure:
     fig = go.Figure()
-    fig.add_bar(x=daily["day"], y=daily["stress_high"], name="High stress", marker_color="#f0a36a", opacity=.92,
+    fig.add_bar(x=daily["day"], y=daily["stress_high"], name="High stress", marker_color="#fb7185", opacity=.92,
                  hovertemplate="%{x|%b %d}<br>High stress · %{customdata}<extra></extra>",
                  customdata=[format_minutes(v) for v in daily["stress_high"]])
-    fig.add_bar(x=daily["day"], y=daily["recovery_high"], name="High recovery", marker_color="#75d3ad", opacity=.9,
+    fig.add_bar(x=daily["day"], y=daily["recovery_high"], name="High recovery", marker_color="#67e8f9", opacity=.9,
                  hovertemplate="%{x|%b %d}<br>High recovery · %{customdata}<extra></extra>",
                  customdata=[format_minutes(v) for v in daily["recovery_high"]])
     max_value = pd.concat([daily["stress_high"], daily["recovery_high"]]).max(skipna=True)
     max_minutes = max(60, int(max_value) if pd.notna(max_value) else 0)
-    tick_step = 15 if max_minutes <= 60 else 30 if max_minutes <= 240 else 60 if max_minutes <= 720 else 120
+    # Keep the y-axis to about five labels so long durations stay legible.
+    tick_step = max(30, ((max_minutes + 149) // 150) * 30)
     tick_values = list(range(0, max_minutes + tick_step, tick_step))
+    tick_labels = []
+    for value in tick_values:
+        hours, minutes = divmod(value, 60)
+        tick_labels.append("0" if value == 0 else f"{value}m" if hours == 0 else f"{hours}h" + (f" {minutes}m" if minutes else ""))
     fig.update_layout(
-        barmode="group", height=315, margin=dict(l=10, r=10, t=18, b=5),
+        barmode="group", height=315, autosize=True, margin=dict(l=58, r=10, t=18, b=5),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#aab7ae", family="Inter, system-ui, sans-serif", size=11),
+        font=dict(color="#adb5c8", family="Inter, system-ui, sans-serif", size=11),
         legend=dict(orientation="h", y=1.13, x=0, bgcolor="rgba(0,0,0,0)"),
-        xaxis=dict(showgrid=False, linecolor="#2a382f", tickformat="%b %-d"),
-        yaxis=dict(title="time", tickmode="array", tickvals=tick_values,
-                   ticktext=[format_minutes(value) for value in tick_values], gridcolor="#25332b", zeroline=False),
+        xaxis=dict(showgrid=False, linecolor="#31384b", tickformat="%b %-d"),
+        yaxis=dict(title="duration", tickmode="array", tickvals=tick_values, ticktext=tick_labels,
+                   automargin=True, tickfont=dict(size=10), gridcolor="#282f40", zeroline=False),
         bargap=.28,
     )
     return fig
@@ -226,23 +242,29 @@ def make_hr_chart(hr: pd.DataFrame, meetings: pd.DataFrame, selected: date) -> g
     if not subset.empty:
         fig.add_trace(go.Scatter(
             x=subset["timestamp"], y=subset["bpm"], mode="lines",
-            line=dict(color="#c7f16d", width=2.4), name="Heart rate",
-            fill="tozeroy", fillcolor="rgba(196,241,107,.08)",
+            line=dict(color="#a78bfa", width=2.4), name="Heart rate",
+            fill="tozeroy", fillcolor="rgba(167,139,250,.10)",
             hovertemplate="%{x|%H:%M}<br>%{y:.0f} bpm<extra></extra>",
         ))
     day_meetings = meetings[(meetings["start_at"] < day_end) & (meetings["end_at"] > day_start)] if not meetings.empty else meetings
-    for _, meeting in day_meetings.iterrows():
+    for index, (_, meeting) in enumerate(day_meetings.iterrows()):
         start, end = max(meeting["start_at"], day_start), min(meeting["end_at"], day_end)
-        title = html.escape(str(meeting.get("topic") or "Meeting"))
-        fig.add_vrect(x0=start, x1=end, fillcolor="#f0a36a", opacity=.12, line_width=0,
-                      annotation_text=title, annotation_position="top left", annotation_font_color="#f0b78d")
+        provider = meeting.get("provider", "manual")
+        if provider in {"github", "slack"}:
+            if index < 16:
+                fig.add_vline(x=start, line_color="#fb7185" if provider == "slack" else "#67e8f9",
+                              line_dash="dot", opacity=.55, line_width=1)
+            continue
+        title = html.escape(str(meeting.get("topic") or "Meeting"))[:70]
+        fig.add_vrect(x0=start, x1=end, fillcolor="#67e8f9", opacity=.12, line_width=0,
+                      annotation_text=title, annotation_position="top left", annotation_font_color="#a5f3fc")
     fig.update_layout(
         height=330, autosize=True, margin=dict(l=8, r=8, t=30, b=8),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#aab7ae", family="Inter, system-ui, sans-serif", size=11),
+        font=dict(color="#adb5c8", family="Inter, system-ui, sans-serif", size=11),
         xaxis=dict(range=[day_start, day_end], tickformat="%H:%M", dtick=7_200_000, automargin=True,
-                   showgrid=False, linecolor="#2a382f", tickfont=dict(size=10)),
-        yaxis=dict(title="bpm", gridcolor="#25332b", zeroline=False),
+                   showgrid=False, linecolor="#31384b", tickfont=dict(size=10)),
+        yaxis=dict(title="bpm", gridcolor="#282f40", zeroline=False),
         showlegend=False,
     )
     return fig
@@ -278,11 +300,136 @@ def source_badge(label: str, state: str) -> None:
     st.markdown(f'<div class="source-row"><span>{label}</span><span class="source-state">{state}</span></div>', unsafe_allow_html=True)
 
 
+def save_provider_config(provider: str, config: dict) -> None:
+    settings = load_connection_settings()
+    settings[provider] = config
+    save_connection_settings(settings)
+
+
+def render_provider_connector(provider: str, label: str, days: int) -> None:
+    config = load_connection_settings().get(provider, {})
+    default_redirect, _ = work_connectors.REDIRECTS[provider]
+    connected = bool((config.get("token") or {}).get("access_token"))
+    with st.expander(f"{label} · {'CONNECTED' if connected else 'SET UP'}"):
+        if provider == "google":
+            st.caption("In Google Cloud, enable Calendar API and create an OAuth web client. Add this exact redirect URI: http://localhost:8766/google/callback. Requests read-only event access.")
+        elif provider == "github":
+            st.caption("Create a GitHub App on your GHE instance. Set the callback below, grant Repository Metadata: read-only and Contents: read-only, then install it only on the repositories you want to inspect.")
+        else:
+            st.caption("Create a Slack app with bot scopes: channels:read, channels:history, groups:read, groups:history, users:read. Slack requires HTTPS: start a tunnel forwarding localhost:8768, add its URL ending /slack/callback to Slack Redirect URLs, then paste that same URL below. Invite the installed bot to channels you want it to read.")
+
+        with st.form(f"{provider}_connection_setup"):
+            base_url = ""
+            if provider == "github":
+                base_url = st.text_input("GitHub Enterprise Server URL", value=config.get("base_url", "https://github.example.com"), placeholder="https://github.company.com")
+            client_id = st.text_input("OAuth client ID", value=config.get("client_id", ""))
+            client_secret = st.text_input("OAuth client secret", value=config.get("client_secret", ""), type="password")
+            redirect_uri = st.text_input("OAuth callback URL", value=config.get("redirect_uri", default_redirect))
+            save_setup = st.form_submit_button(f"Save {label} setup")
+        if save_setup:
+            if not client_id.strip() or not client_secret.strip():
+                st.error("Enter the client ID and secret first.")
+            elif provider == "github" and not base_url.strip().startswith("https://"):
+                st.error("Enter the full secure GHE URL, including https://.")
+            elif provider == "slack" and not redirect_uri.strip().startswith("https://"):
+                st.error("Slack callback URLs must use HTTPS.")
+            else:
+                config.update({"client_id": client_id.strip(), "client_secret": client_secret.strip(), "redirect_uri": redirect_uri.strip()})
+                if provider == "github":
+                    config["base_url"] = base_url.strip().rstrip("/")
+                save_provider_config(provider, config)
+                st.success(f"{label} setup saved locally.")
+                st.rerun()
+
+        config = load_connection_settings().get(provider, {})
+        credentials_ready = bool(config.get("client_id") and config.get("client_secret"))
+        if st.button("Connect / reauthorize", key=f"{provider}_connect", disabled=not credentials_ready, width="stretch"):
+            try:
+                with st.spinner(f"Opening {label} authorization…"):
+                    token = work_connectors.authorize(provider, config)
+                config["token"] = token
+                save_provider_config(provider, config)
+                st.success(f"{label} connected on this computer.")
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
+
+        connected = bool((config.get("token") or {}).get("access_token"))
+        if connected and provider == "github":
+            if st.button("Load my accessible repositories", key="github_load_repos"):
+                try:
+                    access = work_connectors.access_token(provider, config)
+                    repositories = work_connectors.github_repositories(access, config)
+                    options = [r.get("full_name") for r in repositories if r.get("full_name")]
+                    config["repositories_cache"] = options
+                    save_provider_config(provider, config)
+                    st.session_state["github_repo_options"] = options
+                    st.session_state["github_selected_repos"] = [r for r in config.get("selected_repos", []) if r in options]
+                except Exception as exc:
+                    st.error(str(exc))
+            options = st.session_state.get("github_repo_options", [])
+            if not options and config.get("repositories_cache"):
+                options = config["repositories_cache"]
+            if options:
+                selected = st.multiselect("Repositories to include", options, default=[r for r in config.get("selected_repos", []) if r in options], key="github_selected_repos")
+                if st.button("Save repository selection", key="github_save_repos"):
+                    config["selected_repos"] = selected
+                    save_provider_config(provider, config)
+                    st.success(f"Selected {len(selected)} repositories.")
+            elif not config.get("repositories_cache"):
+                st.caption("Load repositories after connecting, then choose which ones to sync.")
+        elif connected and provider == "slack":
+            if st.button("Load channels the app can see", key="slack_load_channels"):
+                try:
+                    access = work_connectors.access_token(provider, config)
+                    available = work_connectors.slack_channels(access)
+                    config["channels_cache"] = [{"id": c["id"], "name": c["name"]} for c in available if c.get("is_member")]
+                    save_provider_config(provider, config)
+                    st.session_state["slack_channel_options"] = config["channels_cache"]
+                    selected_ids = {c["id"] for c in config.get("selected_channels", [])}
+                    st.session_state["slack_selected_channels"] = [f"#{c['name']}" for c in config["channels_cache"] if c["id"] in selected_ids]
+                except Exception as exc:
+                    st.error(str(exc))
+            options = st.session_state.get("slack_channel_options", config.get("channels_cache", []))
+            if options:
+                option_names = {f"#{c['name']}": c for c in options}
+                saved_names = [f"#{c['name']}" for c in config.get("selected_channels", []) if f"#{c['name']}" in option_names]
+                selected_names = st.multiselect("Channels to include", list(option_names), default=saved_names, key="slack_selected_channels")
+                if st.button("Save channel selection", key="slack_save_channels"):
+                    config["selected_channels"] = [option_names[name] for name in selected_names]
+                    save_provider_config(provider, config)
+                    st.success(f"Selected {len(selected_names)} channels.")
+            elif not config.get("channels_cache"):
+                st.caption("After connecting, load channels and select only the ones you want included. The bot must be invited to each channel.")
+
+        if connected and st.button(f"Sync {label} now", key=f"{provider}_sync", width="stretch"):
+            try:
+                with st.spinner(f"Collecting {label} context…"):
+                    access = work_connectors.access_token(provider, config)
+                    if provider == "google":
+                        records = work_connectors.sync_google(access, days)
+                    elif provider == "github":
+                        selected_repos = config.get("selected_repos", [])
+                        if not selected_repos:
+                            raise work_connectors.ConnectorError("Select at least one repository first.")
+                        records = work_connectors.sync_github(access, config, days, selected_repos)
+                    else:
+                        selected_channels = config.get("selected_channels", [])
+                        if not selected_channels:
+                            raise work_connectors.ConnectorError("Select at least one Slack channel first.")
+                        records = work_connectors.sync_slack(access, days, selected_channels)
+                    with connect_db() as conn:
+                        imported = work_connectors.store_records(conn, records)
+                    save_provider_config(provider, config)
+                st.success(f"Imported {imported:,} {label} context records.")
+            except Exception as exc:
+                st.error(str(exc))
+
+
 # Sidebar: simple launchpad and local-only controls.
 with st.sidebar:
     st.markdown('<div class="eyebrow">SIGNAL / LOCAL</div>', unsafe_allow_html=True)
     st.markdown("### Your data, in context")
-    view = st.radio("View", ["Sample dashboard", "My Oura data"], label_visibility="collapsed")
     st.markdown('<div class="section-kicker">Connections</div>', unsafe_allow_html=True)
     fetch_data.load_dotenv()
     local_settings = load_connection_settings()
@@ -292,10 +439,17 @@ with st.sidebar:
     redirect_uri = local_settings.get("oura_redirect_uri") or os.getenv("OURA_REDIRECT_URI", "http://localhost:8765/callback")
     scopes = local_settings.get("oura_scopes") or os.getenv("OURA_SCOPES", "*")
     credentials_ready = bool(client_id and client_secret and "replace_me" not in (client_id.lower(), client_secret.lower()))
+    if st.session_state.pop("_select_oura_after_setup", False):
+        st.session_state.pop("dashboard_view", None)
+    view = st.radio(
+        "View", ["Sample dashboard", "My Oura data"],
+        index=1 if credentials_ready else 0, key="dashboard_view", label_visibility="collapsed",
+    )
     source_badge("Oura Ring", "TOKEN SAVED" if token_exists else "READY TO CONNECT" if credentials_ready else "SETUP NEEDED")
-    source_badge("Google Calendar", "NOT CONNECTED")
-    source_badge("GitHub / GHE", "NOT CONNECTED")
-    source_badge("Slack", "NOT CONNECTED")
+    for provider, label in (("google", "Google Calendar"), ("github", "GitHub / GHE"), ("slack", "Slack")):
+        provider_config = local_settings.get(provider, {})
+        state = "CONNECTED" if (provider_config.get("token") or {}).get("access_token") else "READY TO CONNECT" if provider_config.get("client_id") and provider_config.get("client_secret") else "SETUP NEEDED"
+        source_badge(label, state)
 
     with st.expander("Set up Oura once", expanded=not credentials_ready):
         st.markdown("Create an OAuth app in the [Oura developer portal](https://developer.ouraring.com/) and set its callback to `http://localhost:8765/callback`.")
@@ -309,20 +463,24 @@ with st.sidebar:
             if not entered_client_id.strip() or not entered_client_secret.strip() or "replace_me" in (entered_client_id.lower(), entered_client_secret.lower()):
                 st.error("Enter your Oura client ID and secret first.")
             else:
-                save_connection_settings({
+                updated_settings = load_connection_settings()
+                updated_settings.update({
                     "oura_client_id": entered_client_id.strip(),
                     "oura_client_secret": entered_client_secret.strip(),
                     "oura_redirect_uri": entered_redirect.strip(),
                     "oura_scopes": entered_scopes.strip() or "*",
                 })
+                save_connection_settings(updated_settings)
+                st.session_state["_select_oura_after_setup"] = True
                 st.success("Oura setup saved on this computer.")
                 st.rerun()
         st.caption("Credentials are stored in a private local file, excluded from Git. Oura still requires you to create the OAuth app once.")
 
-    st.markdown("<div class='section-kicker'>OTHER CONNECTIONS</div>", unsafe_allow_html=True)
-    st.caption("Calendar, GHE and Slack setup will live here too. Their OAuth apps and any required workplace approval still come from those providers.")
-    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown("<div class='section-kicker'>WORK CONTEXT CONNECTIONS</div>", unsafe_allow_html=True)
     sync_days = st.selectbox("Sync window", [7, 14, 30, 60, 90], index=2, format_func=lambda n: f"Last {n} days")
+    render_provider_connector("google", "Google Calendar", sync_days)
+    render_provider_connector("github", "GitHub / GHE", sync_days)
+    render_provider_connector("slack", "Slack", sync_days)
     sync_clicked = st.button("Sync Oura now", width="stretch", disabled=not credentials_ready)
     if not credentials_ready:
         st.caption("Save your Oura setup above to enable sync.")
@@ -389,11 +547,11 @@ if not daily.empty:
     today_hr = hr[hr["timestamp"].dt.date == latest_day] if not hr.empty and "timestamp" in hr else pd.DataFrame()
     k3.metric("Heart-rate samples", f"{len(today_hr):,}", "5-minute series · gaps possible")
     today_meetings = meetings[meetings["start_at"].dt.date == latest_day] if not meetings.empty else pd.DataFrame()
-    k4.metric("Meetings in view", f"{len(today_meetings)}", "manual context" if view != "Sample dashboard" else "sample context")
+    k4.metric("Workday clues", f"{len(today_meetings)}", "meetings, commits & replies" if view != "Sample dashboard" else "sample context")
 
     st.markdown('<div class="section-kicker">THE LAST THREE WEEKS</div>', unsafe_allow_html=True)
     with st.container(border=True):
-        st.plotly_chart(make_stress_chart(daily.tail(21)), width="stretch", config={"displayModeBar": False})
+        st.plotly_chart(make_stress_chart(daily.tail(21)), use_container_width=True, config={"displayModeBar": False})
 
     st.markdown('<div class="section-kicker">A DAY, UP CLOSE</div>', unsafe_allow_html=True)
     chart_col, note_col = st.columns([2.1, 1], gap="large")
@@ -402,7 +560,7 @@ if not daily.empty:
             choices = sorted(hr["timestamp"].dt.date.unique(), reverse=True) if not hr.empty else [latest_day]
             day_default = choices[0]
             selected_day = st.date_input("Choose a day", value=day_default, key="hr_day")
-            st.plotly_chart(make_hr_chart(hr, meetings, selected_day), width="stretch", config={"displayModeBar": False})
+            st.plotly_chart(make_hr_chart(hr, meetings, selected_day), use_container_width=True, config={"displayModeBar": False})
     with note_col:
         with st.container(border=True):
             st.markdown("#### The pulse plot thickens")
@@ -412,10 +570,14 @@ if not daily.empty:
             if selected_meetings.empty:
                 st.markdown("<div class='hint'>No suspects booked for this day. Add a meeting below and see whether it makes a cameo in the pulse plot.</div>", unsafe_allow_html=True)
             else:
-                for _, row in selected_meetings.iterrows():
+                ordered = selected_meetings.sort_values("start_at")
+                for _, row in ordered.head(8).iterrows():
                     topic_text = html.escape(str(row['topic'] or 'Meeting'))
                     people_text = html.escape(str(row['people'] or 'No attendees listed'))
-                    st.markdown(f"**{topic_text}**  <span class='hint'>{as_local(row['start_at']).strftime('%H:%M')}–{as_local(row['end_at']).strftime('%H:%M')} · {people_text}</span>", unsafe_allow_html=True)
+                    provider_label = {"google": "Calendar", "github": "GHE", "slack": "Slack", "manual": "Manual", "sample": "Sample"}.get(row.get("provider", "manual"), "Context")
+                    st.markdown(f"**{topic_text}**  <span class='hint'>{as_local(row['start_at']).strftime('%H:%M')} · {provider_label} · {people_text}</span>", unsafe_allow_html=True)
+                if len(ordered) > 8:
+                    st.caption(f"Plus {len(ordered) - 8} more clues for this day.")
 
     # This form adds lightweight, private context until calendar sync is configured.
     st.markdown('<div class="section-kicker">ADD A MEETING CONTEXT</div>', unsafe_allow_html=True)
@@ -439,7 +601,7 @@ if not daily.empty:
                     st.success("Meeting context saved locally.")
                     st.rerun()
 
-    st.markdown("<div class='hint'>Exploratory associations only · data stays in this local SQLite database · no calendar, Slack, or GitHub content is connected yet.</div>", unsafe_allow_html=True)
+    st.markdown("<div class='hint'>Exploratory associations only · imported context and Oura samples stay in this local SQLite database.</div>", unsafe_allow_html=True)
 else:
     with st.container(border=True):
         st.markdown("### Your dashboard is ready for data")
