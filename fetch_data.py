@@ -20,7 +20,6 @@ BASE_URL = "https://api.ouraring.com/v2/usercollection"
 AUTHORIZE_URL = "https://developer.ouraring.com/authorize"
 TOKEN_URL = "https://api.ouraring.com/oauth/token"
 TOKEN_FILE = Path("token.json")
-# True means this resource uses the `daily` scope and accepts date parameters.
 def load_dotenv() -> None:
     """Load simple KEY=value entries from .env without overriding the shell."""
     env_file = Path(".env")
@@ -51,11 +50,14 @@ def request_json(url: str, *, data: dict | None = None, headers: dict | None = N
             return error.code, body
 
 
+# True means the resource uses daily date parameters; False means no date filter.
 RESOURCES = {
     "personal_info": False,
     "daily_sleep": True,
     "daily_readiness": True,
     "daily_activity": True,
+    "daily_stress": True,
+    "heartrate": "heartrate",
 }
 
 
@@ -164,9 +166,11 @@ def main() -> int:
     parser.add_argument("--auth", action="store_true", help="Run Oura OAuth2 authorization")
     parser.add_argument("--start-date", help="Inclusive date, YYYY-MM-DD")
     parser.add_argument("--end-date", help="Inclusive date, YYYY-MM-DD")
+    parser.add_argument("--start-datetime", help="Heart-rate start timestamp, ISO 8601")
+    parser.add_argument("--end-datetime", help="Heart-rate end timestamp, ISO 8601")
     parser.add_argument(
         "--resources", nargs="*", choices=RESOURCES,
-        default=["personal_info", "daily_sleep", "daily_readiness", "daily_activity"],
+        default=["personal_info", "daily_sleep", "daily_readiness", "daily_activity", "daily_stress"],
         help="Resources to fetch (default: all listed resources)",
     )
     parser.add_argument("--output-dir", default="data", help="Where to save JSON (default: data)")
@@ -192,12 +196,21 @@ def main() -> int:
     date_params = {key: value for key, value in (
         ("start_date", args.start_date), ("end_date", args.end_date)
     ) if value}
+    datetime_params = {key: value for key, value in (
+        ("start_datetime", args.start_datetime), ("end_datetime", args.end_datetime)
+    ) if value}
+    if "heartrate" in args.resources and not {"start_datetime", "end_datetime"} <= datetime_params.keys():
+        parser.error("heartrate requires both --start-datetime and --end-datetime")
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    headers = {"Authorization": f"Bearer {access_token}", "User-Agent": "OuraApiPlayground/0.1"}
+    headers = {"Authorization": f"Bearer {access_token}", "User-Agent": "OuraWorkStressCauser/0.1"}
     failed = False
     for resource in args.resources:
-        query = urlencode(date_params) if RESOURCES[resource] and date_params else ""
+        if resource == "heartrate":
+            params = datetime_params
+        else:
+            params = date_params if RESOURCES[resource] is True else {}
+        query = urlencode(params)
         url = f"{BASE_URL}/{resource}" + (f"?{query}" if query else "")
         status, payload = request_json(url, headers=headers)
         if status >= 400:
