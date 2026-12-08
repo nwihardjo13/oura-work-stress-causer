@@ -272,7 +272,7 @@ left, right = st.columns([3, 1])
 with left:
     st.markdown('<div class="eyebrow">PERSONAL WORKDAY SIGNALS</div>', unsafe_allow_html=True)
     st.markdown('<div class="hero-title">The Workday Whodunit</div>', unsafe_allow_html=True)
-    st.markdown('<div class="hero-copy">Which calendar gremlins keep showing up when your pulse gets dramatic? Line up Oura clues with meetings, people and feature lore. Catch patterns, not culprits: correlation is not a conviction.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="hero-copy">Which calendar gremlins keep showing up when your pulse gets dramatic? Line up Oura clues with meetings, people and feature lore. Every workday leaves clues; let’s see who keeps making a cameo.</div>', unsafe_allow_html=True)
 with right:
     st.markdown("<div style='height:20px'></div>", unsafe_allow_html=True)
     label = "SAMPLE MODE · FICTIONAL DATA" if view == "Sample dashboard" else (f"SYNCED · {last_sync[:16].replace('T',' ')} UTC" if last_sync else "YOUR DATA · NOT SYNCED YET")
@@ -310,7 +310,7 @@ if not daily.empty:
     with note_col:
         with st.container(border=True):
             st.markdown("#### Read this carefully")
-            st.markdown("Heart rate is a body signal, **not a stress score**. Movement, exercise, sleep and other factors also change it. Shaded windows show meeting context; they don’t show cause.")
+            st.markdown("Heart rate is a body signal, **not a stress score**. Movement, exercise, sleep and other factors also change it. Shaded windows mark meeting times.")
             st.markdown(f"<div class='section-kicker'>CONTEXT · {selected_day:%b %d}</div>", unsafe_allow_html=True)
             selected_meetings = meetings[meetings["start_at"].dt.date == selected_day] if not meetings.empty else pd.DataFrame()
             if selected_meetings.empty:

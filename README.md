@@ -1,6 +1,6 @@
 # Oura Work Stress Causer
 
-A whimsical local detective board for Oura stress and heart rate: line up meetings, people, and feature lore to find recurring suspects. Correlation, not conviction—the body has plenty of plot twists, and a dashboard cannot prove who caused a spike. Data stays in a local SQLite database on your computer.
+A whimsical local detective board for Oura stress and heart rate: line up meetings, people, and feature lore to find recurring workplace stress suspects. The body has plenty of plot twists. Data stays in a local SQLite database on your computer.
 
 ## Try the dashboard
 
@@ -37,7 +37,7 @@ python3 fetch_data.py --resources heartrate --start-datetime 2026-12-08T09:00:00
 
 The first dashboard version reads Oura daily stress and timestamped heart rate. Until calendar integration is added, you can label meeting times, attendee names or aliases, and feature/topic manually. Google Calendar, GitHub/GHE, and Slack are not connected yet; their status is shown in the dashboard so sample/manual context is not mistaken for imported data.
 
-Oura heart-rate samples are timestamped, but may have gaps and should not be treated as a continuous clinical signal. Oura stress is a daily summary, not an hourly stress score. Meeting overlays provide context only; they do not establish causality.
+Oura heart-rate samples are timestamped, but may have gaps and should not be treated as a continuous clinical signal. Oura stress is a daily summary, not an hourly stress score.
 
 ## Local data and privacy
 
