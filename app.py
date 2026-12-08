@@ -296,10 +296,6 @@ def metric_delta(daily: pd.DataFrame, column: str) -> str | None:
     return f"{formatted} vs prior day"
 
 
-def source_badge(label: str, state: str) -> None:
-    st.markdown(f'<div class="source-row"><span>{label}</span><span class="source-state">{state}</span></div>', unsafe_allow_html=True)
-
-
 def save_provider_config(provider: str, config: dict) -> None:
     settings = load_connection_settings()
     settings[provider] = config
@@ -310,7 +306,7 @@ def render_provider_connector(provider: str, label: str, days: int) -> None:
     config = load_connection_settings().get(provider, {})
     default_redirect, _ = work_connectors.REDIRECTS[provider]
     connected = bool((config.get("token") or {}).get("access_token"))
-    with st.expander(f"{label} · {'CONNECTED' if connected else 'SET UP'}"):
+    with st.popover(f"{label} · {'CONNECTED' if connected else 'NOT CONNECTED'}"):
         if provider == "google":
             st.caption("In Google Cloud, enable Calendar API and create an OAuth web client. Add this exact redirect URI: http://localhost:8766/google/callback. Requests read-only event access.")
         elif provider == "github":
@@ -445,13 +441,7 @@ with st.sidebar:
         "View", ["Sample dashboard", "My Oura data"],
         index=1 if credentials_ready else 0, key="dashboard_view", label_visibility="collapsed",
     )
-    source_badge("Oura Ring", "TOKEN SAVED" if token_exists else "READY TO CONNECT" if credentials_ready else "SETUP NEEDED")
-    for provider, label in (("google", "Google Calendar"), ("github", "GitHub / GHE"), ("slack", "Slack")):
-        provider_config = local_settings.get(provider, {})
-        state = "CONNECTED" if (provider_config.get("token") or {}).get("access_token") else "READY TO CONNECT" if provider_config.get("client_id") and provider_config.get("client_secret") else "SETUP NEEDED"
-        source_badge(label, state)
-
-    with st.expander("Set up Oura once", expanded=not credentials_ready):
+    with st.popover(f"Oura Ring · {'CONNECTED' if token_exists else 'NOT CONNECTED'}"):
         st.markdown("Create an OAuth app in the [Oura developer portal](https://developer.ouraring.com/) and set its callback to `http://localhost:8765/callback`.")
         with st.form("oura_connection_setup"):
             entered_client_id = st.text_input("Oura client ID", value=client_id)
@@ -476,11 +466,9 @@ with st.sidebar:
                 st.rerun()
         st.caption("Credentials are stored in a private local file, excluded from Git. Oura still requires you to create the OAuth app once.")
 
-    st.markdown("<div class='section-kicker'>WORK CONTEXT CONNECTIONS</div>", unsafe_allow_html=True)
     sync_days = st.selectbox("Sync window", [7, 14, 30, 60, 90], index=2, format_func=lambda n: f"Last {n} days")
-    render_provider_connector("google", "Google Calendar", sync_days)
-    render_provider_connector("github", "GitHub / GHE", sync_days)
-    render_provider_connector("slack", "Slack", sync_days)
+    for provider, label in (("google", "Google Calendar"), ("github", "GitHub / GHE"), ("slack", "Slack")):
+        render_provider_connector(provider, label, sync_days)
     sync_clicked = st.button("Sync Oura now", width="stretch", disabled=not credentials_ready)
     if not credentials_ready:
         st.caption("Save your Oura setup above to enable sync.")
