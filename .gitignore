@@ -1,5 +1,7 @@
 # Secrets and personal Oura data
 .env
+connection_settings.json
+connection_settings.tmp
 token.json
 data/
 oura_work_stress.db
@@ -7,5 +9,6 @@ oura_work_stress.db-*
 
 # Python environment and cache
 .venv/
+node_modules/
 __pycache__/
 *.py[cod]

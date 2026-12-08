@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import json
 import os
 import random
 import sqlite3
@@ -17,6 +18,7 @@ import fetch_data
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = ROOT / "oura_work_stress.db"
+SETTINGS_PATH = ROOT / "connection_settings.json"
 TZ = ZoneInfo("Europe/London")
 
 st.set_page_config(page_title="Signal | Oura workday", page_icon="◌", layout="wide")
@@ -59,6 +61,23 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+
+def load_connection_settings() -> dict[str, str]:
+    if not SETTINGS_PATH.exists():
+        return {}
+    try:
+        value = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_connection_settings(settings: dict[str, str]) -> None:
+    temporary = SETTINGS_PATH.with_suffix(".tmp")
+    temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    temporary.chmod(0o600)
+    temporary.replace(SETTINGS_PATH)
 
 
 def connect_db() -> sqlite3.Connection:
@@ -109,10 +128,7 @@ def fetch_all_pages(resource: str, params: dict[str, str], headers: dict[str, st
     return payload["data"]
 
 
-def sync_oura(days: int) -> tuple[int, int]:
-    fetch_data.load_dotenv()
-    client_id = os.getenv("OURA_CLIENT_ID", "")
-    client_secret = os.getenv("OURA_CLIENT_SECRET", "")
+def sync_oura(days: int, client_id: str, client_secret: str) -> tuple[int, int]:
     if not client_id or not client_secret:
         raise RuntimeError("Add OURA_CLIENT_ID and OURA_CLIENT_SECRET to .env first.")
     token = fetch_data.get_access_token(client_id, client_secret)
@@ -178,23 +194,33 @@ def as_local(ts: pd.Timestamp | datetime) -> datetime:
 
 def make_stress_chart(daily: pd.DataFrame) -> go.Figure:
     fig = go.Figure()
-    fig.add_bar(x=daily["day"], y=daily["stress_high"], name="High stress", marker_color="#f0a36a", opacity=.92)
-    fig.add_bar(x=daily["day"], y=daily["recovery_high"], name="High recovery", marker_color="#75d3ad", opacity=.9)
+    fig.add_bar(x=daily["day"], y=daily["stress_high"], name="High stress", marker_color="#f0a36a", opacity=.92,
+                 hovertemplate="%{x|%b %d}<br>High stress · %{customdata}<extra></extra>",
+                 customdata=[format_minutes(v) for v in daily["stress_high"]])
+    fig.add_bar(x=daily["day"], y=daily["recovery_high"], name="High recovery", marker_color="#75d3ad", opacity=.9,
+                 hovertemplate="%{x|%b %d}<br>High recovery · %{customdata}<extra></extra>",
+                 customdata=[format_minutes(v) for v in daily["recovery_high"]])
+    max_value = pd.concat([daily["stress_high"], daily["recovery_high"]]).max(skipna=True)
+    max_minutes = max(60, int(max_value) if pd.notna(max_value) else 0)
+    tick_step = 15 if max_minutes <= 60 else 30 if max_minutes <= 240 else 60 if max_minutes <= 720 else 120
+    tick_values = list(range(0, max_minutes + tick_step, tick_step))
     fig.update_layout(
         barmode="group", height=315, margin=dict(l=10, r=10, t=18, b=5),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         font=dict(color="#aab7ae", family="Inter, system-ui, sans-serif", size=11),
         legend=dict(orientation="h", y=1.13, x=0, bgcolor="rgba(0,0,0,0)"),
         xaxis=dict(showgrid=False, linecolor="#2a382f", tickformat="%b %-d"),
-        yaxis=dict(title="minutes", gridcolor="#25332b", zeroline=False),
+        yaxis=dict(title="time", tickmode="array", tickvals=tick_values,
+                   ticktext=[format_minutes(value) for value in tick_values], gridcolor="#25332b", zeroline=False),
         bargap=.28,
     )
     return fig
 
 
 def make_hr_chart(hr: pd.DataFrame, meetings: pd.DataFrame, selected: date) -> go.Figure:
-    day_start = datetime.combine(selected, time.min, TZ)
-    day_end = day_start + timedelta(days=1)
+    # Keep this focused on the workday; users can still choose the date above.
+    day_start = datetime.combine(selected, time(7, 0), TZ)
+    day_end = datetime.combine(selected, time(19, 0), TZ)
     subset = hr[(hr["timestamp"] >= day_start) & (hr["timestamp"] < day_end)]
     fig = go.Figure()
     if not subset.empty:
@@ -211,14 +237,26 @@ def make_hr_chart(hr: pd.DataFrame, meetings: pd.DataFrame, selected: date) -> g
         fig.add_vrect(x0=start, x1=end, fillcolor="#f0a36a", opacity=.12, line_width=0,
                       annotation_text=title, annotation_position="top left", annotation_font_color="#f0b78d")
     fig.update_layout(
-        height=350, margin=dict(l=10, r=10, t=25, b=5),
+        height=330, autosize=True, margin=dict(l=8, r=8, t=30, b=8),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         font=dict(color="#aab7ae", family="Inter, system-ui, sans-serif", size=11),
-        xaxis=dict(range=[day_start, day_end], tickformat="%H:%M", dtick=3_600_000, showgrid=False, linecolor="#2a382f"),
+        xaxis=dict(range=[day_start, day_end], tickformat="%H:%M", dtick=7_200_000, automargin=True,
+                   showgrid=False, linecolor="#2a382f", tickfont=dict(size=10)),
         yaxis=dict(title="bpm", gridcolor="#25332b", zeroline=False),
         showlegend=False,
     )
     return fig
+
+
+def format_minutes(value: float | int | None) -> str:
+    if value is None or pd.isna(value):
+        return "—"
+    minutes = round(float(value))
+    if abs(minutes) <= 60:
+        return f"{minutes} min"
+    hours, remainder = divmod(abs(minutes), 60)
+    sign = "-" if minutes < 0 else ""
+    return f"{sign}{hours}h" + (f" {remainder}m" if remainder else "")
 
 
 def metric_delta(daily: pd.DataFrame, column: str) -> str | None:
@@ -227,7 +265,13 @@ def metric_delta(daily: pd.DataFrame, column: str) -> str | None:
     current, previous = daily.iloc[-1][column], daily.iloc[-2][column]
     if pd.isna(current) or pd.isna(previous):
         return None
-    return f"{int(current - previous):+d} min vs prior day"
+    change = round(float(current - previous))
+    formatted = format_minutes(abs(change))
+    if change < 0:
+        formatted = f"-{formatted}"
+    elif change > 0:
+        formatted = f"+{formatted}"
+    return f"{formatted} vs prior day"
 
 
 def source_badge(label: str, state: str) -> None:
@@ -241,19 +285,47 @@ with st.sidebar:
     view = st.radio("View", ["Sample dashboard", "My Oura data"], label_visibility="collapsed")
     st.markdown('<div class="section-kicker">Connections</div>', unsafe_allow_html=True)
     fetch_data.load_dotenv()
+    local_settings = load_connection_settings()
     token_exists = fetch_data.TOKEN_FILE.exists()
-    client_id = os.getenv("OURA_CLIENT_ID", "")
-    client_secret = os.getenv("OURA_CLIENT_SECRET", "")
+    client_id = local_settings.get("oura_client_id") or os.getenv("OURA_CLIENT_ID", "")
+    client_secret = local_settings.get("oura_client_secret") or os.getenv("OURA_CLIENT_SECRET", "")
+    redirect_uri = local_settings.get("oura_redirect_uri") or os.getenv("OURA_REDIRECT_URI", "http://localhost:8765/callback")
+    scopes = local_settings.get("oura_scopes") or os.getenv("OURA_SCOPES", "*")
     credentials_ready = bool(client_id and client_secret and "replace_me" not in (client_id.lower(), client_secret.lower()))
-    source_badge("Oura Ring", "TOKEN SAVED" if token_exists else "READY TO CONNECT" if credentials_ready else "SET UP NEEDED")
+    source_badge("Oura Ring", "TOKEN SAVED" if token_exists else "READY TO CONNECT" if credentials_ready else "SETUP NEEDED")
     source_badge("Google Calendar", "NOT CONNECTED")
     source_badge("GitHub / GHE", "NOT CONNECTED")
     source_badge("Slack", "NOT CONNECTED")
+
+    with st.expander("Set up Oura once", expanded=not credentials_ready):
+        st.markdown("Create an OAuth app in the [Oura developer portal](https://developer.ouraring.com/) and set its callback to `http://localhost:8765/callback`.")
+        with st.form("oura_connection_setup"):
+            entered_client_id = st.text_input("Oura client ID", value=client_id)
+            entered_client_secret = st.text_input("Oura client secret", value=client_secret, type="password")
+            entered_redirect = st.text_input("Callback URL", value=redirect_uri)
+            entered_scopes = st.text_input("Scopes (`*` requests all)", value=scopes)
+            save_settings = st.form_submit_button("Save Oura setup")
+        if save_settings:
+            if not entered_client_id.strip() or not entered_client_secret.strip() or "replace_me" in (entered_client_id.lower(), entered_client_secret.lower()):
+                st.error("Enter your Oura client ID and secret first.")
+            else:
+                save_connection_settings({
+                    "oura_client_id": entered_client_id.strip(),
+                    "oura_client_secret": entered_client_secret.strip(),
+                    "oura_redirect_uri": entered_redirect.strip(),
+                    "oura_scopes": entered_scopes.strip() or "*",
+                })
+                st.success("Oura setup saved on this computer.")
+                st.rerun()
+        st.caption("Credentials are stored in a private local file, excluded from Git. Oura still requires you to create the OAuth app once.")
+
+    st.markdown("<div class='section-kicker'>OTHER CONNECTIONS</div>", unsafe_allow_html=True)
+    st.caption("Calendar, GHE and Slack setup will live here too. Their OAuth apps and any required workplace approval still come from those providers.")
     st.markdown("<br>", unsafe_allow_html=True)
     sync_days = st.selectbox("Sync window", [7, 14, 30, 60, 90], index=2, format_func=lambda n: f"Last {n} days")
-    sync_clicked = st.button("Sync Oura now", use_container_width=True, disabled=not credentials_ready)
+    sync_clicked = st.button("Sync Oura now", width="stretch", disabled=not credentials_ready)
     if not credentials_ready:
-        st.caption("First add your Oura app's client ID and secret to `.env`.")
+        st.caption("Save your Oura setup above to enable sync.")
     elif not token_exists:
         st.caption("First sync opens Oura so you can authorize access, then loads your data.")
 
@@ -261,10 +333,10 @@ if sync_clicked:
     try:
         def authorize_oura() -> None:
             fetch_data.authorize(
-                os.getenv("OURA_CLIENT_ID", ""),
-                os.getenv("OURA_CLIENT_SECRET", ""),
-                os.getenv("OURA_REDIRECT_URI", "http://localhost:8765/callback"),
-                os.getenv("OURA_SCOPES", "*"),
+                client_id,
+                client_secret,
+                redirect_uri,
+                scopes,
             )
 
         if not token_exists:
@@ -273,12 +345,12 @@ if sync_clicked:
 
         try:
             with st.spinner("Syncing Oura stress and heart-rate samples…"):
-                daily_count, hr_count = sync_oura(sync_days)
+                daily_count, hr_count = sync_oura(sync_days, client_id, client_secret)
         except fetch_data.OuraReauthorizationRequired:
             with st.spinner("Oura needs you to authorize again…"):
                 authorize_oura()
             with st.spinner("Syncing Oura stress and heart-rate samples…"):
-                daily_count, hr_count = sync_oura(sync_days)
+                daily_count, hr_count = sync_oura(sync_days, client_id, client_secret)
 
         st.success(f"Synced {daily_count} daily summaries and {hr_count:,} heart-rate samples.")
         st.rerun()
@@ -312,8 +384,8 @@ if not daily.empty:
     latest_day = pd.Timestamp(latest["day"]).date()
     st.markdown(f'<div class="section-kicker">LATEST OURA DAY · {latest_day:%b %d}</div>', unsafe_allow_html=True)
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("High stress", f"{int(latest['stress_high']) if pd.notna(latest['stress_high']) else 0} min", metric_delta(daily, "stress_high"))
-    k2.metric("High recovery", f"{int(latest['recovery_high']) if pd.notna(latest['recovery_high']) else 0} min", metric_delta(daily, "recovery_high"))
+    k1.metric("High stress", format_minutes(latest["stress_high"]), metric_delta(daily, "stress_high"))
+    k2.metric("High recovery", format_minutes(latest["recovery_high"]), metric_delta(daily, "recovery_high"))
     today_hr = hr[hr["timestamp"].dt.date == latest_day] if not hr.empty and "timestamp" in hr else pd.DataFrame()
     k3.metric("Heart-rate samples", f"{len(today_hr):,}", "5-minute series · gaps possible")
     today_meetings = meetings[meetings["start_at"].dt.date == latest_day] if not meetings.empty else pd.DataFrame()
@@ -321,7 +393,7 @@ if not daily.empty:
 
     st.markdown('<div class="section-kicker">THE LAST THREE WEEKS</div>', unsafe_allow_html=True)
     with st.container(border=True):
-        st.plotly_chart(make_stress_chart(daily.tail(21)), use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(make_stress_chart(daily.tail(21)), width="stretch", config={"displayModeBar": False})
 
     st.markdown('<div class="section-kicker">A DAY, UP CLOSE</div>', unsafe_allow_html=True)
     chart_col, note_col = st.columns([2.1, 1], gap="large")
@@ -330,15 +402,15 @@ if not daily.empty:
             choices = sorted(hr["timestamp"].dt.date.unique(), reverse=True) if not hr.empty else [latest_day]
             day_default = choices[0]
             selected_day = st.date_input("Choose a day", value=day_default, key="hr_day")
-            st.plotly_chart(make_hr_chart(hr, meetings, selected_day), use_container_width=True, config={"displayModeBar": False})
+            st.plotly_chart(make_hr_chart(hr, meetings, selected_day), width="stretch", config={"displayModeBar": False})
     with note_col:
         with st.container(border=True):
-            st.markdown("#### Read this carefully")
-            st.markdown("Heart rate is a body signal, **not a stress score**. Movement, exercise, sleep and other factors also change it. Shaded windows mark meeting times.")
-            st.markdown(f"<div class='section-kicker'>CONTEXT · {selected_day:%b %d}</div>", unsafe_allow_html=True)
+            st.markdown("#### The pulse plot thickens")
+            st.markdown("A spike could be a meeting, a sprint to the kettle, or your body freelancing. Shaded blocks show calendar cameos; compare the timestamps and inspect the suspects.")
+            st.markdown(f"<div class='section-kicker'>TODAY'S SUSPECTS · {selected_day:%b %d}</div>", unsafe_allow_html=True)
             selected_meetings = meetings[meetings["start_at"].dt.date == selected_day] if not meetings.empty else pd.DataFrame()
             if selected_meetings.empty:
-                st.markdown("<div class='hint'>No meeting context for this day. Add one below to compare its window with the heart-rate trace.</div>", unsafe_allow_html=True)
+                st.markdown("<div class='hint'>No suspects booked for this day. Add a meeting below and see whether it makes a cameo in the pulse plot.</div>", unsafe_allow_html=True)
             else:
                 for _, row in selected_meetings.iterrows():
                     topic_text = html.escape(str(row['topic'] or 'Meeting'))
