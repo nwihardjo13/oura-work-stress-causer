@@ -1,6 +1,6 @@
 # Oura Work Stress Causer
 
-A local dashboard for exploring how Oura stress and timestamped heart-rate data line up with work context. The dashboard runs on your computer and stores synced data and meeting labels in a local SQLite database. It is an exploratory view, not a medical tool or proof that a meeting caused a physiological change.
+A whimsical local detective board for Oura stress and heart rate: line up meetings, people, and feature lore to find recurring suspects. Correlation, not conviction—the body has plenty of plot twists, and a dashboard cannot prove who caused a spike. Data stays in a local SQLite database on your computer.
 
 ## Try the dashboard
 

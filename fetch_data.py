@@ -50,6 +50,28 @@ def request_json(url: str, *, data: dict | None = None, headers: dict | None = N
             return error.code, body
 
 
+def fetch_all_pages(url: str, params: dict[str, str], headers: dict[str, str]) -> tuple[int, dict | str]:
+    """Fetch every page for a collection endpoint, preserving no partial result on errors."""
+    rows: list[dict] = []
+    seen_tokens: set[str] = set()
+    while True:
+        query = urlencode(params)
+        page_url = f"{url}?{query}" if query else url
+        status, payload = request_json(page_url, headers=headers)
+        if status >= 400:
+            return status, payload
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            return 502, "Unexpected Oura collection response"
+        rows.extend(payload["data"])
+        next_token = payload.get("next_token")
+        if not next_token:
+            return status, {"data": rows}
+        if next_token in seen_tokens:
+            return 502, "Oura repeated a pagination token"
+        seen_tokens.add(next_token)
+        params = {**params, "next_token": next_token}
+
+
 # True means the resource uses daily date parameters; False means no date filter.
 RESOURCES = {
     "personal_info": False,
@@ -210,9 +232,13 @@ def main() -> int:
             params = datetime_params
         else:
             params = date_params if RESOURCES[resource] is True else {}
-        query = urlencode(params)
-        url = f"{BASE_URL}/{resource}" + (f"?{query}" if query else "")
-        status, payload = request_json(url, headers=headers)
+        url = f"{BASE_URL}/{resource}"
+        if resource == "personal_info":
+            query = urlencode(params)
+            personal_info_url = f"{url}?{query}" if query else url
+            status, payload = request_json(personal_info_url, headers=headers)
+        else:
+            status, payload = fetch_all_pages(url, params, headers)
         if status >= 400:
             print(f"{resource}: HTTP {status}: {str(payload)[:500]}")
             failed = True

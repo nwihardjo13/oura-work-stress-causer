@@ -1,11 +1,10 @@
 """Local Oura and work-context dashboard."""
 from __future__ import annotations
 
-import json
+import html
 import os
 import random
 import sqlite3
-import sys
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -102,20 +101,12 @@ def load_records() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, str | None
 
 
 def fetch_all_pages(resource: str, params: dict[str, str], headers: dict[str, str]) -> list[dict]:
-    rows: list[dict] = []
-    while True:
-        query = fetch_data.urlencode(params)
-        url = f"{fetch_data.BASE_URL}/{resource}" + (f"?{query}" if query else "")
-        status, payload = fetch_data.request_json(url, headers=headers)
-        if status >= 400:
-            detail = payload.get("detail", payload) if isinstance(payload, dict) else payload
-            raise RuntimeError(f"{resource}: HTTP {status} — {detail}")
-        rows.extend(payload.get("data", []))
-        next_token = payload.get("next_token")
-        if not next_token:
-            break
-        params = {**params, "next_token": next_token}
-    return rows
+    url = f"{fetch_data.BASE_URL}/{resource}"
+    status, payload = fetch_data.fetch_all_pages(url, params, headers)
+    if status >= 400:
+        detail = payload.get("detail", payload) if isinstance(payload, dict) else payload
+        raise RuntimeError(f"{resource}: HTTP {status} — {detail}")
+    return payload["data"]
 
 
 def sync_oura(days: int) -> tuple[int, int]:
@@ -126,8 +117,9 @@ def sync_oura(days: int) -> tuple[int, int]:
         raise RuntimeError("Add OURA_CLIENT_ID and OURA_CLIENT_SECRET to .env first.")
     token = fetch_data.get_access_token(client_id, client_secret)
     headers = {"Authorization": f"Bearer {token}", "User-Agent": "OuraWorkStressCauser/0.1"}
-    start_day = date.today() - timedelta(days=days - 1)
-    daily_rows = fetch_all_pages("daily_stress", {"start_date": start_day.isoformat(), "end_date": date.today().isoformat()}, headers)
+    today = datetime.now(TZ).date()
+    start_day = today - timedelta(days=days - 1)
+    daily_rows = fetch_all_pages("daily_stress", {"start_date": start_day.isoformat(), "end_date": today.isoformat()}, headers)
     start_dt = datetime.now(timezone.utc) - timedelta(days=days)
     end_dt = datetime.now(timezone.utc)
     hr_rows = fetch_all_pages("heartrate", {"start_datetime": start_dt.isoformat(), "end_datetime": end_dt.isoformat()}, headers)
@@ -146,7 +138,7 @@ def sync_oura(days: int) -> tuple[int, int]:
 
 
 def sample_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    today = date.today()
+    today = datetime.now(TZ).date()
     rng = random.Random(19)
     day_rows = []
     for offset in range(20, -1, -1):
@@ -166,8 +158,8 @@ def sample_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         for start, end, people, topic in today_events:
             events.append({"id": len(events) + 1, "start_at": datetime.combine(day, start, TZ), "end_at": datetime.combine(day, end, TZ), "people": people, "topic": topic})
     hr_rows = []
-    for i in range(24 * 6):
-        ts = datetime.combine(today, time.min, TZ) + timedelta(minutes=i * 10)
+    for i in range(24 * 12):
+        ts = datetime.combine(today, time.min, TZ) + timedelta(minutes=i * 5)
         hour = ts.hour + ts.minute / 60
         baseline = 62 + 4 * (hour / 24) + rng.uniform(-3.5, 3.5)
         for start, end, _, _ in today_events:
@@ -215,8 +207,7 @@ def make_hr_chart(hr: pd.DataFrame, meetings: pd.DataFrame, selected: date) -> g
     day_meetings = meetings[(meetings["start_at"] < day_end) & (meetings["end_at"] > day_start)] if not meetings.empty else meetings
     for _, meeting in day_meetings.iterrows():
         start, end = max(meeting["start_at"], day_start), min(meeting["end_at"], day_end)
-        title = meeting.get("topic") or "Meeting"
-        people = meeting.get("people") or ""
+        title = html.escape(str(meeting.get("topic") or "Meeting"))
         fig.add_vrect(x0=start, x1=end, fillcolor="#f0a36a", opacity=.12, line_width=0,
                       annotation_text=title, annotation_position="top left", annotation_font_color="#f0b78d")
     fig.update_layout(
@@ -233,7 +224,10 @@ def make_hr_chart(hr: pd.DataFrame, meetings: pd.DataFrame, selected: date) -> g
 def metric_delta(daily: pd.DataFrame, column: str) -> str | None:
     if len(daily) < 2:
         return None
-    return f"{int(daily.iloc[-1][column] - daily.iloc[-2][column]):+d} min vs prior day"
+    current, previous = daily.iloc[-1][column], daily.iloc[-2][column]
+    if pd.isna(current) or pd.isna(previous):
+        return None
+    return f"{int(current - previous):+d} min vs prior day"
 
 
 def source_badge(label: str, state: str) -> None:
@@ -248,7 +242,7 @@ with st.sidebar:
     st.markdown('<div class="section-kicker">Connections</div>', unsafe_allow_html=True)
     fetch_data.load_dotenv()
     token_exists = fetch_data.TOKEN_FILE.exists()
-    source_badge("Oura Ring", "CONNECTED" if token_exists else "SET UP NEEDED")
+    source_badge("Oura Ring", "TOKEN SAVED" if token_exists else "SET UP NEEDED")
     source_badge("Google Calendar", "NOT CONNECTED")
     source_badge("GitHub / GHE", "NOT CONNECTED")
     source_badge("Slack", "NOT CONNECTED")
@@ -277,8 +271,8 @@ else:
 left, right = st.columns([3, 1])
 with left:
     st.markdown('<div class="eyebrow">PERSONAL WORKDAY SIGNALS</div>', unsafe_allow_html=True)
-    st.markdown('<div class="hero-title">How did work feel?</div>', unsafe_allow_html=True)
-    st.markdown('<div class="hero-copy">Explore how your day’s rhythm lines up with heart rate, recovery, meetings and the work you were doing.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="hero-title">The Workday Whodunit</div>', unsafe_allow_html=True)
+    st.markdown('<div class="hero-copy">Which calendar gremlins keep showing up when your pulse gets dramatic? Line up Oura clues with meetings, people and feature lore. Catch patterns, not culprits: correlation is not a conviction.</div>', unsafe_allow_html=True)
 with right:
     st.markdown("<div style='height:20px'></div>", unsafe_allow_html=True)
     label = "SAMPLE MODE · FICTIONAL DATA" if view == "Sample dashboard" else (f"SYNCED · {last_sync[:16].replace('T',' ')} UTC" if last_sync else "YOUR DATA · NOT SYNCED YET")
@@ -292,10 +286,10 @@ elif daily.empty and hr.empty:
 if not daily.empty:
     latest = daily.iloc[-1]
     latest_day = pd.Timestamp(latest["day"]).date()
-    st.markdown('<div class="section-kicker">TODAY’S SNAPSHOT</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="section-kicker">LATEST OURA DAY · {latest_day:%b %d}</div>', unsafe_allow_html=True)
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("High stress", f"{int(latest['stress_high'] or 0)} min", metric_delta(daily, "stress_high"))
-    k2.metric("High recovery", f"{int(latest['recovery_high'] or 0)} min", metric_delta(daily, "recovery_high"))
+    k1.metric("High stress", f"{int(latest['stress_high']) if pd.notna(latest['stress_high']) else 0} min", metric_delta(daily, "stress_high"))
+    k2.metric("High recovery", f"{int(latest['recovery_high']) if pd.notna(latest['recovery_high']) else 0} min", metric_delta(daily, "recovery_high"))
     today_hr = hr[hr["timestamp"].dt.date == latest_day] if not hr.empty and "timestamp" in hr else pd.DataFrame()
     k3.metric("Heart-rate samples", f"{len(today_hr):,}", "5-minute series · gaps possible")
     today_meetings = meetings[meetings["start_at"].dt.date == latest_day] if not meetings.empty else pd.DataFrame()
@@ -317,19 +311,22 @@ if not daily.empty:
         with st.container(border=True):
             st.markdown("#### Read this carefully")
             st.markdown("Heart rate is a body signal, **not a stress score**. Movement, exercise, sleep and other factors also change it. Shaded windows show meeting context; they don’t show cause.")
-            st.markdown("<div class='section-kicker'>CONTEXT SOURCES</div>", unsafe_allow_html=True)
-            if today_meetings.empty:
-                st.markdown("<div class='hint'>No meeting context yet. Add a meeting below to compare its window with the heart-rate trace.</div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='section-kicker'>CONTEXT · {selected_day:%b %d}</div>", unsafe_allow_html=True)
+            selected_meetings = meetings[meetings["start_at"].dt.date == selected_day] if not meetings.empty else pd.DataFrame()
+            if selected_meetings.empty:
+                st.markdown("<div class='hint'>No meeting context for this day. Add one below to compare its window with the heart-rate trace.</div>", unsafe_allow_html=True)
             else:
-                for _, row in today_meetings.iterrows():
-                    st.markdown(f"**{row['topic'] or 'Meeting'}**  <span class='hint'>{as_local(row['start_at']).strftime('%H:%M')}–{as_local(row['end_at']).strftime('%H:%M')} · {row['people'] or 'No attendees listed'}</span>", unsafe_allow_html=True)
+                for _, row in selected_meetings.iterrows():
+                    topic_text = html.escape(str(row['topic'] or 'Meeting'))
+                    people_text = html.escape(str(row['people'] or 'No attendees listed'))
+                    st.markdown(f"**{topic_text}**  <span class='hint'>{as_local(row['start_at']).strftime('%H:%M')}–{as_local(row['end_at']).strftime('%H:%M')} · {people_text}</span>", unsafe_allow_html=True)
 
     # This form adds lightweight, private context until calendar sync is configured.
     st.markdown('<div class="section-kicker">ADD A MEETING CONTEXT</div>', unsafe_allow_html=True)
     with st.expander("Label a meeting by people and topic", expanded=(view == "My Oura data")):
         with st.form("meeting_context"):
             c1, c2, c3 = st.columns(3)
-            meeting_day = c1.date_input("Date", value=date.today())
+            meeting_day = c1.date_input("Date", value=datetime.now(TZ).date())
             start_time = c2.time_input("Start", value=time(10, 0))
             end_time = c3.time_input("End", value=time(10, 30))
             people = st.text_input("People (comma-separated)", placeholder="Names or local aliases")
@@ -352,4 +349,4 @@ else:
         st.markdown("### Your dashboard is ready for data")
         st.markdown("Use **Sync Oura now** in the sidebar. You can explore the layout first with **Sample dashboard**.")
 
-st.markdown("<div style='height:28px'></div><div class='hint' style='font-family:DM Mono,monospace'>SIGNAL · PRIVATE BY DEFAULT · BUILT FOR EXPLORATION</div>", unsafe_allow_html=True)
+st.markdown("<div style='height:28px'></div><div class='hint' style='font-family:ui-monospace,SFMono-Regular,monospace'>SIGNAL · PRIVATE BY DEFAULT · BUILT FOR EXPLORATION</div>", unsafe_allow_html=True)
