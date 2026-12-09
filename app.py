@@ -134,28 +134,6 @@ def save_connection_settings(settings: dict) -> None:
     temporary.replace(SETTINGS_PATH)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def save_provider_config(provider: str, config: dict) -> None:
     settings = load_connection_settings()
     settings[provider] = config
