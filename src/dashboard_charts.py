@@ -6,7 +6,7 @@ from datetime import date, datetime, time
 import pandas as pd
 import plotly.graph_objects as go
 
-from .app_config import TZ
+from app_config import TZ
 
 def as_local(ts: pd.Timestamp | datetime) -> datetime:
     value = pd.Timestamp(ts).to_pydatetime()

@@ -38,11 +38,11 @@ For GHE, enter the instance origin (for example `https://ghe.example.com`). The 
 
 Slack requires an HTTPS redirect URL. Run an HTTPS tunnel that forwards to `http://localhost:8768`, register its full URL ending `/slack/callback` in Slack, and enter the same URL in the dashboard. Keep the tunnel running during authorization. Slack workspace policy may require admin approval. Invite the bot to each channel before loading/selecting channels. Message text can be sensitive; select only channels needed for the analysis.
 
-Access tokens that include expiry and refresh tokens are refreshed before API calls. APIs are called from the local Python process; no application API routes are exposed. The separate `oura_dashboard.fetch_data` Oura CLI writes response JSON to ignored `data/`.
+Access tokens that include expiry and refresh tokens are refreshed before API calls. APIs are called from the local Python process; no application API routes are exposed. The separate `src/fetch_data.py` Oura CLI writes response JSON to ignored `data/`.
 
 ## SQLite schema
 
-The app creates `oura_work_stress.db` in the repository directory. Tables are created by `connect_db()` in `oura_dashboard/data_store.py`.
+The app creates `oura_work_stress.db` in the repository directory. Tables are created by `connect_db()` in `src/data_store.py`.
 
 ### `daily_stress`
 
