@@ -9,11 +9,10 @@ from datetime import datetime, time
 import pandas as pd
 import streamlit as st
 
-import fetch_data
-import work_connectors
-from app_config import SETTINGS_PATH, TZ
-from dashboard_charts import as_local, format_minutes, make_hr_chart, make_stress_chart, metric_delta
-from data_store import connect_db, load_records, sample_data, sync_oura
+from oura_dashboard import fetch_data, work_connectors
+from oura_dashboard.app_config import SETTINGS_PATH, TZ
+from oura_dashboard.dashboard_charts import as_local, format_minutes, make_hr_chart, make_stress_chart, metric_delta
+from oura_dashboard.data_store import connect_db, load_records, sample_data, sync_oura
 
 st.set_page_config(page_title="The Workday Whodunit", page_icon="◌", layout="wide")
 PLOTLY_ZOOM_CONFIG = {

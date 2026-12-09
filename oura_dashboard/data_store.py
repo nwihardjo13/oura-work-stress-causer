@@ -7,8 +7,8 @@ from datetime import datetime, time, timedelta, timezone
 
 import pandas as pd
 
-import fetch_data
-from app_config import DB_PATH, TZ
+from . import fetch_data
+from .app_config import DB_PATH, TZ
 
 def connect_db() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)

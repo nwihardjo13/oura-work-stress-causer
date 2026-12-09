@@ -13,6 +13,8 @@ You need Python 3.10 or newer. From the repository folder, run one of these laun
 
 The first launch creates a `.venv` and installs the dashboard packages. Open [http://localhost:8501](http://localhost:8501) if your browser does not open automatically. Choose **Sample dashboard** to explore a clearly labelled fictional dataset without setting up any accounts.
 
+`app.py` is the Streamlit entry point. The application modules for OAuth, connectors, charts, configuration and storage live in `oura_dashboard/`.
+
 ## Connect your Oura account
 
 1. Register an OAuth application in the [Oura developer portal](https://developer.ouraring.com/).
@@ -20,11 +22,11 @@ The first launch creates a `.venv` and installs the dashboard packages. Open [ht
 3. Start the dashboard and open **Set up Oura once** in the sidebar. Enter the client ID and secret, then save. Oura app credentials are required once; you do not need to edit `.env` or use a terminal for the dashboard flow.
 4. Choose **My Oura data** and click **Sync Oura now**. The first click opens Oura consent in your browser, saves tokens locally, then syncs when you return. Later clicks just sync. Choose a window from 7 to 90 days.
 
-The dashboard launcher installs packages inside `.venv`. The standalone OAuth fetcher also remains available for command-line use. Run `python3 fetch_data.py --help` for options. For example:
+The dashboard launcher installs packages inside `.venv`. The standalone OAuth fetcher also remains available for command-line use. Run `python3 -m oura_dashboard.fetch_data --help` for options. For example:
 
 ```bash
-python3 fetch_data.py --start-date 2026-12-01 --end-date 2026-12-07
-python3 fetch_data.py --resources heartrate --start-datetime 2026-12-08T09:00:00Z --end-datetime 2026-12-08T17:00:00Z
+python3 -m oura_dashboard.fetch_data --start-date 2026-12-01 --end-date 2026-12-07
+python3 -m oura_dashboard.fetch_data --resources heartrate --start-datetime 2026-12-08T09:00:00Z --end-datetime 2026-12-08T17:00:00Z
 ```
 
 ## Connect work context
