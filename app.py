@@ -4,25 +4,24 @@ from __future__ import annotations
 import html
 import json
 import os
-import random
-import sqlite3
-from datetime import date, datetime, time, timedelta, timezone
-from pathlib import Path
-from zoneinfo import ZoneInfo
+from datetime import datetime, time
 
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 
 import fetch_data
 import work_connectors
-
-ROOT = Path(__file__).resolve().parent
-DB_PATH = ROOT / "oura_work_stress.db"
-SETTINGS_PATH = ROOT / "connection_settings.json"
-TZ = ZoneInfo("Europe/London")
+from app_config import SETTINGS_PATH, TZ
+from dashboard_charts import as_local, format_minutes, make_hr_chart, make_stress_chart, metric_delta
+from data_store import connect_db, load_records, sample_data, sync_oura
 
 st.set_page_config(page_title="The Workday Whodunit", page_icon="◌", layout="wide")
+PLOTLY_ZOOM_CONFIG = {
+    "displayModeBar": True,
+    "displaylogo": False,
+    "modeBarButtons": [["zoomOut2d", "resetScale2d"]],
+    "scrollZoom": False,
+}
 
 st.markdown(
     """
@@ -30,8 +29,8 @@ st.markdown(
     :root { --ink:#e8eaf0; --muted:#9ba3b5; --panel:#11141c; --line:#2a3040; --cyan:#67e8f9; --violet:#a78bfa; --coral:#fb7185; }
     html, body, [class*="css"] { font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
     .stApp { background: radial-gradient(ellipse at 82% 0%, rgba(124,58,237,.14), transparent 38%), linear-gradient(rgba(120,132,160,.035) 1px,transparent 1px), linear-gradient(90deg,rgba(120,132,160,.035) 1px,transparent 1px), linear-gradient(180deg,#080a0f,#0b0d14 55%,#080a0f); background-size:auto,36px 36px,36px 36px,auto; color:var(--ink); }
-    [data-testid="stHeader"] { background:transparent; backdrop-filter:none; border-bottom:1px solid transparent; transition:background .2s ease, backdrop-filter .2s ease, border-color .2s ease; z-index:1000; }
-    html.has-scrolled [data-testid="stHeader"] { background:rgba(8,10,15,.94); backdrop-filter:blur(14px); border-bottom-color:rgba(42,48,64,.75); }
+    [data-testid="stHeader"] { background:transparent !important; background-color:transparent !important; backdrop-filter:none !important; border-bottom:1px solid transparent; transition:background .2s ease, backdrop-filter .2s ease, border-color .2s ease; z-index:1000; }
+    html.has-scrolled [data-testid="stHeader"], [data-testid="stHeader"].workday-has-scrolled { background:rgba(8,10,15,.94) !important; background-color:rgba(8,10,15,.94) !important; backdrop-filter:blur(14px) !important; border-bottom-color:rgba(42,48,64,.75); }
     [data-testid="stSidebar"] { background:#0b0e15; border-right:1px solid #222838; }
     [data-testid="stSidebar"] * { color:var(--ink); }
     .block-container { max-width:1420px; padding-top:4.25rem; padding-bottom:3rem; }
@@ -80,17 +79,41 @@ st.markdown(
 
 st.html("""<script>
 (() => {
-  const updateHeader = () => {
-    const appScroller = document.querySelector('[data-testid="stAppViewContainer"]');
-    const scrollTop = Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, appScroller?.scrollTop || 0);
-    document.documentElement.classList.toggle('has-scrolled', scrollTop > 12);
-  };
-  if (!window.__workdayHeaderScrollHandler) {
-    window.__workdayHeaderScrollHandler = updateHeader;
-    window.addEventListener('scroll', updateHeader, { passive: true, capture: true });
-    document.addEventListener('scroll', updateHeader, { passive: true, capture: true });
+  if (window.__workdayHeaderScrollV2) {
+    window.__workdayHeaderScrollV2();
+    return;
   }
-  updateHeader();
+  const scrollTargets = new Set();
+  const updateHeader = () => {
+    const top = Math.max(
+      window.scrollY || 0,
+      document.scrollingElement?.scrollTop || 0,
+      ...Array.from(scrollTargets, (node) => node.scrollTop || 0),
+    );
+    const scrolled = top > 12;
+    document.documentElement.classList.toggle('has-scrolled', scrolled);
+    document.querySelectorAll('[data-testid="stHeader"]').forEach((header) => {
+      header.classList.toggle('workday-has-scrolled', scrolled);
+    });
+  };
+  const attachScrollTargets = () => {
+    const nodes = document.querySelectorAll('body, body *');
+    nodes.forEach((node) => {
+      const style = window.getComputedStyle(node);
+      const isScrollContainer = ['auto', 'scroll', 'overlay'].includes(style.overflowY)
+        || ['stMain', 'stAppViewContainer', 'stSidebar'].includes(node.getAttribute('data-testid'));
+      if (isScrollContainer && !scrollTargets.has(node)) {
+        scrollTargets.add(node);
+        node.addEventListener('scroll', updateHeader, { passive: true });
+      }
+    });
+    updateHeader();
+  };
+  window.__workdayHeaderScrollV2 = attachScrollTargets;
+  window.addEventListener('scroll', updateHeader, { passive: true });
+  document.addEventListener('scroll', updateHeader, { passive: true, capture: true });
+  new MutationObserver(attachScrollTargets).observe(document.documentElement, { childList: true, subtree: true });
+  attachScrollTargets();
 })();
 </script>""", unsafe_allow_javascript=True)
 
@@ -112,236 +135,26 @@ def save_connection_settings(settings: dict) -> None:
     temporary.replace(SETTINGS_PATH)
 
 
-def connect_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS daily_stress (
-            day TEXT PRIMARY KEY, stress_high INTEGER, recovery_high INTEGER, day_summary TEXT
-        );
-        CREATE TABLE IF NOT EXISTS heart_rate (
-            timestamp TEXT PRIMARY KEY, bpm REAL NOT NULL, source TEXT
-        );
-        CREATE TABLE IF NOT EXISTS meeting_context (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            start_at TEXT NOT NULL, end_at TEXT NOT NULL,
-            people TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE IF NOT EXISTS work_context (
-            provider TEXT NOT NULL, external_id TEXT NOT NULL,
-            start_at TEXT NOT NULL, end_at TEXT NOT NULL,
-            people TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL DEFAULT '',
-            details TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', synced_at TEXT NOT NULL,
-            PRIMARY KEY(provider, external_id)
-        );
-        CREATE TABLE IF NOT EXISTS sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-        """
-    )
-    # Previous dashboard versions stored Oura's raw seconds in minute-labelled columns.
-    migration = conn.execute("SELECT value FROM sync_meta WHERE key='stress_units_seconds_to_minutes_v1'").fetchone()
-    if migration is None:
-        conn.execute("UPDATE daily_stress SET stress_high=ROUND(stress_high / 60.0) WHERE stress_high IS NOT NULL")
-        conn.execute("UPDATE daily_stress SET recovery_high=ROUND(recovery_high / 60.0) WHERE recovery_high IS NOT NULL")
-        conn.execute("INSERT INTO sync_meta(key,value) VALUES('stress_units_seconds_to_minutes_v1','done')")
-    conn.commit()
-    return conn
 
 
-def load_records() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, str | None]:
-    with connect_db() as conn:
-        daily = pd.read_sql_query("SELECT * FROM daily_stress ORDER BY day", conn)
-        hr = pd.read_sql_query("SELECT * FROM heart_rate ORDER BY timestamp", conn)
-        manual = pd.read_sql_query("SELECT 'manual' AS provider, CAST(id AS TEXT) AS external_id, start_at, end_at, people, topic, '' AS details, '' AS url FROM meeting_context", conn)
-        imported = pd.read_sql_query("SELECT provider, external_id, start_at, end_at, people, topic, details, url FROM work_context", conn)
-        meetings = pd.concat([manual, imported], ignore_index=True).sort_values("start_at") if not manual.empty or not imported.empty else pd.DataFrame(columns=["provider", "external_id", "start_at", "end_at", "people", "topic", "details", "url"])
-        row = conn.execute("SELECT value FROM sync_meta WHERE key='last_sync'").fetchone()
-    if not daily.empty:
-        daily["day"] = pd.to_datetime(daily["day"])
-    if not hr.empty:
-        hr["timestamp"] = pd.to_datetime(hr["timestamp"], utc=True).dt.tz_convert(TZ)
-    if not meetings.empty:
-        meetings["start_at"] = pd.to_datetime(meetings["start_at"], utc=True).dt.tz_convert(TZ)
-        meetings["end_at"] = pd.to_datetime(meetings["end_at"], utc=True).dt.tz_convert(TZ)
-    return daily, hr, meetings, row["value"] if row else None
 
 
-def fetch_all_pages(resource: str, params: dict[str, str], headers: dict[str, str]) -> list[dict]:
-    url = f"{fetch_data.BASE_URL}/{resource}"
-    status, payload = fetch_data.fetch_all_pages(url, params, headers)
-    if status >= 400:
-        detail = payload.get("detail", payload) if isinstance(payload, dict) else payload
-        raise RuntimeError(f"{resource}: HTTP {status} — {detail}")
-    return payload["data"]
 
 
-def oura_duration_minutes(seconds: int | float | None) -> int | None:
-    if seconds is None:
-        return None
-    value = float(seconds)
-    if not 0 <= value <= 86_400:
-        raise ValueError(f"Oura returned an invalid daily duration: {seconds!r} seconds")
-    return round(value / 60)
 
 
-def sync_oura(days: int, client_id: str, client_secret: str) -> tuple[int, int]:
-    if not client_id or not client_secret:
-        raise RuntimeError("Add OURA_CLIENT_ID and OURA_CLIENT_SECRET to .env first.")
-    token = fetch_data.get_access_token(client_id, client_secret)
-    headers = {"Authorization": f"Bearer {token}", "User-Agent": "OuraWorkStressCauser/0.1"}
-    today = datetime.now(TZ).date()
-    start_day = today - timedelta(days=days - 1)
-    daily_rows = fetch_all_pages("daily_stress", {"start_date": start_day.isoformat(), "end_date": today.isoformat()}, headers)
-    start_dt = datetime.now(timezone.utc) - timedelta(days=days)
-    end_dt = datetime.now(timezone.utc)
-    hr_rows = fetch_all_pages("heartrate", {"start_datetime": start_dt.isoformat(), "end_datetime": end_dt.isoformat()}, headers)
-    stamp = datetime.now(timezone.utc).isoformat()
-    with connect_db() as conn:
-        conn.executemany(
-            "INSERT OR REPLACE INTO daily_stress(day, stress_high, recovery_high, day_summary) VALUES(?,?,?,?)",
-            [(r.get("day"), oura_duration_minutes(r.get("stress_high")), oura_duration_minutes(r.get("recovery_high")), r.get("day_summary")) for r in daily_rows if r.get("day")],
-        )
-        conn.executemany(
-            "INSERT OR REPLACE INTO heart_rate(timestamp, bpm, source) VALUES(?,?,?)",
-            [(r.get("timestamp"), r.get("bpm"), r.get("source")) for r in hr_rows if r.get("timestamp") and r.get("bpm") is not None],
-        )
-        conn.execute("INSERT OR REPLACE INTO sync_meta(key,value) VALUES('last_sync',?)", (stamp,))
-    return len(daily_rows), len(hr_rows)
 
 
-def sample_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    today = datetime.now(TZ).date()
-    rng = random.Random(19)
-    day_rows = []
-    for offset in range(20, -1, -1):
-        day = today - timedelta(days=offset)
-        day_rows.append({"day": pd.Timestamp(day), "stress_high": 35 + rng.randint(0, 85), "recovery_high": 90 + rng.randint(0, 130), "day_summary": "restored"})
-    day_rows[-1]["stress_high"] = 72
-    day_rows[-1]["recovery_high"] = 118
-
-    events = []
-    today_events = [
-        (time(9, 30), time(10, 0), "Maya, Chris", "Roadmap review"),
-        (time(11, 0), time(11, 45), "Jordan", "Release planning"),
-        (time(14, 0), time(14, 30), "Maya, Lee", "Feature: onboarding"),
-    ]
-    for offset in [3, 1, 0]:
-        day = today - timedelta(days=offset)
-        for start, end, people, topic in today_events:
-            events.append({"id": len(events) + 1, "provider": "sample", "start_at": datetime.combine(day, start, TZ), "end_at": datetime.combine(day, end, TZ), "people": people, "topic": topic})
-    hr_rows = []
-    for i in range(24 * 12):
-        ts = datetime.combine(today, time.min, TZ) + timedelta(minutes=i * 5)
-        hour = ts.hour + ts.minute / 60
-        baseline = 62 + 4 * (hour / 24) + rng.uniform(-3.5, 3.5)
-        for start, end, _, _ in today_events:
-            if datetime.combine(today, start, TZ) <= ts <= datetime.combine(today, end, TZ):
-                baseline += 13 + rng.uniform(-2, 5)
-        hr_rows.append({"timestamp": ts, "bpm": round(baseline, 1), "source": "awake"})
-    return pd.DataFrame(day_rows), pd.DataFrame(hr_rows), pd.DataFrame(events)
 
 
-def as_local(ts: pd.Timestamp | datetime) -> datetime:
-    value = pd.Timestamp(ts).to_pydatetime()
-    if value.tzinfo is None:
-        return value.replace(tzinfo=TZ)
-    return value.astimezone(TZ)
 
 
-def make_stress_chart(daily: pd.DataFrame) -> go.Figure:
-    fig = go.Figure()
-    fig.add_bar(x=daily["day"], y=daily["stress_high"], name="High stress", marker_color="#fb7185", opacity=.92,
-                 hovertemplate="%{x|%b %d}<br>High stress · %{customdata}<extra></extra>",
-                 customdata=[format_minutes(v) for v in daily["stress_high"]])
-    fig.add_bar(x=daily["day"], y=daily["recovery_high"], name="High recovery", marker_color="#67e8f9", opacity=.9,
-                 hovertemplate="%{x|%b %d}<br>High recovery · %{customdata}<extra></extra>",
-                 customdata=[format_minutes(v) for v in daily["recovery_high"]])
-    max_value = pd.concat([daily["stress_high"], daily["recovery_high"]]).max(skipna=True)
-    # Each Oura daily duration is bounded by one day; cap the scale defensively.
-    max_minutes = min(24 * 60, max(60, int(max_value) if pd.notna(max_value) else 0))
-    # Keep the y-axis to about five labels and finish exactly at the day boundary.
-    tick_step = max(30, ((max_minutes + 149) // 150) * 30)
-    tick_values = list(range(0, max_minutes + 1, tick_step))
-    if tick_values[-1] != max_minutes:
-        tick_values.append(max_minutes)
-    tick_labels = []
-    for value in tick_values:
-        hours, minutes = divmod(value, 60)
-        tick_labels.append("0" if value == 0 else f"{value}m" if hours == 0 else f"{hours}h" + (f" {minutes}m" if minutes else ""))
-    fig.update_layout(
-        barmode="group", height=300, autosize=True, margin=dict(l=58, r=10, t=18, b=12),
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#adb5c8", family="Inter, system-ui, sans-serif", size=11),
-        legend=dict(orientation="h", y=1.13, x=0, bgcolor="rgba(0,0,0,0)"),
-        xaxis=dict(showgrid=False, linecolor="#31384b", tickformat="%b %-d", tickmode="auto", nticks=6, automargin=True),
-        yaxis=dict(title="duration", range=[0, max_minutes], tickmode="array", tickvals=tick_values, ticktext=tick_labels,
-                   automargin=True, tickfont=dict(size=10), gridcolor="#282f40", zeroline=False),
-        bargap=.28,
-    )
-    return fig
 
 
-def make_hr_chart(hr: pd.DataFrame, meetings: pd.DataFrame, selected: date) -> go.Figure:
-    # Keep this focused on the workday; users can still choose the date above.
-    day_start = datetime.combine(selected, time(7, 0), TZ)
-    day_end = datetime.combine(selected, time(19, 0), TZ)
-    subset = hr[(hr["timestamp"] >= day_start) & (hr["timestamp"] < day_end)]
-    fig = go.Figure()
-    if not subset.empty:
-        fig.add_trace(go.Scatter(
-            x=subset["timestamp"], y=subset["bpm"], mode="lines",
-            line=dict(color="#a78bfa", width=2.4), name="Heart rate",
-            fill="tozeroy", fillcolor="rgba(167,139,250,.10)",
-            hovertemplate="%{x|%H:%M}<br>%{y:.0f} bpm<extra></extra>",
-        ))
-    day_meetings = meetings[(meetings["start_at"] < day_end) & (meetings["end_at"] > day_start)] if not meetings.empty else meetings
-    for index, (_, meeting) in enumerate(day_meetings.iterrows()):
-        start, end = max(meeting["start_at"], day_start), min(meeting["end_at"], day_end)
-        provider = meeting.get("provider", "manual")
-        if provider in {"github", "slack"}:
-            if index < 16:
-                fig.add_vline(x=start, line_color="#fb7185" if provider == "slack" else "#67e8f9",
-                              line_dash="dot", opacity=.55, line_width=1)
-            continue
-        title = html.escape(str(meeting.get("topic") or "Meeting"))[:70]
-        fig.add_vrect(x0=start, x1=end, fillcolor="#67e8f9", opacity=.12, line_width=0,
-                      annotation_text=title, annotation_position="top left", annotation_font_color="#a5f3fc")
-    fig.update_layout(
-        height=330, autosize=True, margin=dict(l=8, r=8, t=30, b=8),
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#adb5c8", family="Inter, system-ui, sans-serif", size=11),
-        xaxis=dict(range=[day_start, day_end], tickformat="%H:%M", dtick=7_200_000, automargin=True,
-                   showgrid=False, linecolor="#31384b", tickfont=dict(size=10)),
-        yaxis=dict(title="bpm", gridcolor="#282f40", zeroline=False),
-        showlegend=False,
-    )
-    return fig
 
 
-def format_minutes(value: float | int | None) -> str:
-    if value is None or pd.isna(value):
-        return "—"
-    minutes = round(float(value))
-    if abs(minutes) <= 60:
-        return f"{minutes} min"
-    hours, remainder = divmod(abs(minutes), 60)
-    sign = "-" if minutes < 0 else ""
-    return f"{sign}{hours}h" + (f" {remainder}m" if remainder else "")
 
 
-def metric_delta(daily: pd.DataFrame, column: str) -> str | None:
-    if len(daily) < 2:
-        return None
-    current, previous = daily.iloc[-1][column], daily.iloc[-2][column]
-    if pd.isna(current) or pd.isna(previous):
-        return None
-    change = round(float(current - previous))
-    formatted = format_minutes(abs(change))
-    if change < 0:
-        formatted = f"-{formatted}"
-    elif change > 0:
-        formatted = f"+{formatted}"
-    return f"{formatted} vs prior day"
 
 
 def save_provider_config(provider: str, config: dict) -> None:
@@ -601,7 +414,7 @@ if not daily.empty:
 
     st.markdown('<div class="section-kicker">THE LAST THREE WEEKS</div>', unsafe_allow_html=True)
     with st.container(border=True):
-        st.plotly_chart(make_stress_chart(daily.tail(21)), use_container_width=True, theme=None, config={"displayModeBar": False})
+        st.plotly_chart(make_stress_chart(daily.tail(21)), width="stretch", theme=None, config=PLOTLY_ZOOM_CONFIG)
 
     st.markdown('<div class="section-kicker">A DAY, UP CLOSE</div>', unsafe_allow_html=True)
     chart_col, note_col = st.columns([2.1, 1], gap="large")
@@ -610,11 +423,16 @@ if not daily.empty:
             choices = sorted(hr["timestamp"].dt.date.unique(), reverse=True) if not hr.empty else [latest_day]
             day_default = choices[0]
             selected_day = st.date_input("Choose a day", value=day_default, key="hr_day")
-            st.plotly_chart(make_hr_chart(hr, meetings, selected_day), use_container_width=True, theme=None, config={"displayModeBar": False})
+            st.plotly_chart(
+                make_hr_chart(hr, meetings, selected_day),
+                width="stretch",
+                theme=None,
+                config=PLOTLY_ZOOM_CONFIG,
+            )
     with note_col:
         with st.container(border=True):
             st.markdown("#### The pulse plot thickens")
-            st.markdown("A spike could be a meeting, a sprint to the kettle, or your body freelancing. Shaded blocks show calendar cameos; compare the timestamps and inspect the suspects.")
+            st.markdown("A spike could be a meeting, a sprint to the kettle, or your body freelancing. Cyan shading marks meetings; cyan ticks mark GHE pushes, coral ticks mark Slack replies.")
             st.markdown(f"<div class='section-kicker'>TODAY'S SUSPECTS · {selected_day:%b %d}</div>", unsafe_allow_html=True)
             selected_meetings = meetings[meetings["start_at"].dt.date == selected_day] if not meetings.empty else pd.DataFrame()
             if selected_meetings.empty:
@@ -628,6 +446,7 @@ if not daily.empty:
                     st.markdown(f"**{topic_text}**  <span class='hint'>{as_local(row['start_at']).strftime('%H:%M')} · {provider_label} · {people_text}</span>", unsafe_allow_html=True)
                 if len(ordered) > 8:
                     st.caption(f"Plus {len(ordered) - 8} more clues for this day.")
+            st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
 
     # This form adds lightweight, private context until calendar sync is configured.
     st.markdown('<div class="section-kicker">ADD A MEETING CONTEXT</div>', unsafe_allow_html=True)
