@@ -326,6 +326,10 @@ def metric_delta(daily: pd.DataFrame, column: str) -> str | None:
     return f"{formatted} vs prior day"
 
 
+def source_badge(label: str, state: str) -> None:
+    st.markdown(f'<div class="source-row"><span>{label}</span><span class="source-state">{state}</span></div>', unsafe_allow_html=True)
+
+
 def save_provider_config(provider: str, config: dict) -> None:
     settings = load_connection_settings()
     settings[provider] = config
@@ -338,7 +342,8 @@ def render_provider_connector(provider: str, label: str, days: int) -> None:
     connected = bool((config.get("token") or {}).get("access_token"))
     credentials_ready = bool(config.get("client_id") and config.get("client_secret"))
     state = "CONNECTED" if connected else "READY TO CONNECT" if credentials_ready else "NOT CONNECTED"
-    with st.expander(f"{label} · {state}"):
+    source_badge(label, state)
+    with st.expander(f"Manage {label}" if connected else f"Set up {label}"):
         if provider == "google":
             st.caption("In Google Cloud, enable Calendar API and create an OAuth web client. Add this exact redirect URI: http://localhost:8766/google/callback. Requests read-only event access.")
         elif provider == "github":
@@ -473,7 +478,8 @@ with st.sidebar:
         index=1 if credentials_ready else 0, key="dashboard_view", label_visibility="collapsed",
     )
     oura_state = "CONNECTED" if token_exists else "READY TO CONNECT" if credentials_ready else "NOT CONNECTED"
-    with st.expander(f"Oura Ring · {oura_state}"):
+    source_badge("Oura Ring", oura_state)
+    with st.expander("Manage Oura Ring" if token_exists else "Set up Oura Ring"):
         st.markdown("Create an OAuth app in the [Oura developer portal](https://developer.ouraring.com/) and set its callback to `http://localhost:8765/callback`.")
         with st.form("oura_connection_setup"):
             entered_client_id = st.text_input("Oura client ID", value=client_id)
