@@ -30,10 +30,10 @@ st.markdown(
     :root { --ink:#e8eaf0; --muted:#9ba3b5; --panel:#11141c; --line:#2a3040; --cyan:#67e8f9; --violet:#a78bfa; --coral:#fb7185; }
     html, body, [class*="css"] { font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
     .stApp { background: radial-gradient(ellipse at 82% 0%, rgba(124,58,237,.14), transparent 38%), linear-gradient(rgba(120,132,160,.035) 1px,transparent 1px), linear-gradient(90deg,rgba(120,132,160,.035) 1px,transparent 1px), linear-gradient(180deg,#080a0f,#0b0d14 55%,#080a0f); background-size:auto,36px 36px,36px 36px,auto; color:var(--ink); }
-    [data-testid="stHeader"] { background:transparent; }
+    [data-testid="stHeader"] { background:rgba(8,10,15,.96); backdrop-filter:blur(14px); border-bottom:1px solid rgba(42,48,64,.75); z-index:1000; }
     [data-testid="stSidebar"] { background:#0b0e15; border-right:1px solid #222838; }
     [data-testid="stSidebar"] * { color:var(--ink); }
-    .block-container { max-width:1420px; padding-top:2.1rem; padding-bottom:3rem; }
+    .block-container { max-width:1420px; padding-top:4.25rem; padding-bottom:3rem; }
     h1,h2,h3 { letter-spacing:-.045em; color:var(--ink); }
     .eyebrow { color:var(--cyan); font:500 11px ui-monospace, SFMono-Regular, monospace; letter-spacing:.16em; text-transform:uppercase; }
     .hero-title { font-size:clamp(32px,4vw,54px); font-weight:700; line-height:1.05; letter-spacing:-.06em; margin:.45rem 0 .55rem; }
@@ -49,9 +49,9 @@ st.markdown(
     [data-testid="stMetricValue"] { color:#eef0f7; letter-spacing:-.05em; font-weight:700; }
     [data-testid="stMetricDelta"] { font:11px ui-monospace, SFMono-Regular, monospace; }
     [data-testid="stVerticalBlockBorderWrapper"] { border-color:#2a3040 !important; border-radius:16px !important; background:rgba(15,18,27,.88); }
-    div[data-testid="stButton"] button { border-radius:10px; border:1px solid #67e8f9; background:#67e8f9; color:#081016; font-weight:800; min-height:42px; }
-    div[data-testid="stButton"] button:hover { background:#a5f3fc; border-color:#a5f3fc; color:#081016; }
-    div[data-testid="stFormSubmitButton"] button { border-radius:9px; border:1px solid #67e8f9; background:#67e8f9; color:#081016; font-weight:800; }
+    div[data-testid="stButton"] button { border-radius:10px; border:1px solid #22d3ee !important; background:#22d3ee !important; color:#07131a !important; font-weight:800; min-height:42px; }
+    div[data-testid="stButton"] button:hover { background:#67e8f9 !important; border-color:#67e8f9 !important; color:#07131a !important; }
+    div[data-testid="stFormSubmitButton"] button { border-radius:9px; border:1px solid #22d3ee !important; background:#22d3ee !important; color:#07131a !important; font-weight:800; }
     .stTabs [data-baseweb="tab-list"] { gap:8px; border-bottom:1px solid #2a3040; }
     .stTabs [data-baseweb="tab"] { color:#9ba3b5; font-size:13px; padding:12px 16px; }
     .stTabs [aria-selected="true"] { color:#67e8f9 !important; }
@@ -64,7 +64,7 @@ st.markdown(
     [data-testid="stRadio"] label[data-baseweb="radio"] > div:first-child { width:20px !important; height:20px !important; flex:0 0 20px !important; display:flex !important; align-items:center !important; justify-content:center !important; }
     div[data-testid="stButton"] button:focus-visible, input:focus-visible { outline:2px solid #a78bfa; outline-offset:2px; }
     @media (max-width: 760px) {
-      .block-container { padding:1.1rem 1rem 2rem; }
+      .block-container { padding:4rem 1rem 2rem; }
       .hero-title { font-size:36px; }
       .dashboard-hero { grid-template-columns:minmax(0,1fr); gap:12px; }
       .hero-meta { justify-content:flex-start; padding-top:0; }
@@ -498,9 +498,12 @@ with st.sidebar:
                 st.rerun()
         st.caption("Credentials are stored in a private local file, excluded from Git. Oura still requires you to create the OAuth app once.")
 
-    sync_days = st.selectbox("Sync window", [7, 14, 30, 60, 90], index=2, format_func=lambda n: f"Last {n} days")
+    sync_options = [7, 14, 30, 60, 90]
+    sync_days = int(st.session_state.get("sync_days", 30))
     for provider, label in (("google", "Google Calendar"), ("github", "GitHub / GHE"), ("slack", "Slack")):
         render_provider_connector(provider, label, sync_days)
+    sync_days = st.selectbox("Sync window", sync_options, index=sync_options.index(sync_days),
+                             format_func=lambda n: f"Last {n} days", key="sync_days")
     sync_clicked = st.button("Sync Oura now", width="stretch", disabled=not credentials_ready)
     if not credentials_ready:
         st.caption("Save your Oura setup above to enable sync.")
@@ -580,7 +583,7 @@ if not daily.empty:
 
     st.markdown('<div class="section-kicker">THE LAST THREE WEEKS</div>', unsafe_allow_html=True)
     with st.container(border=True):
-        st.plotly_chart(make_stress_chart(daily.tail(21)), use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(make_stress_chart(daily.tail(21)), use_container_width=True, theme=None, config={"displayModeBar": False})
 
     st.markdown('<div class="section-kicker">A DAY, UP CLOSE</div>', unsafe_allow_html=True)
     chart_col, note_col = st.columns([2.1, 1], gap="large")
@@ -589,7 +592,7 @@ if not daily.empty:
             choices = sorted(hr["timestamp"].dt.date.unique(), reverse=True) if not hr.empty else [latest_day]
             day_default = choices[0]
             selected_day = st.date_input("Choose a day", value=day_default, key="hr_day")
-            st.plotly_chart(make_hr_chart(hr, meetings, selected_day), use_container_width=True, config={"displayModeBar": False})
+            st.plotly_chart(make_hr_chart(hr, meetings, selected_day), use_container_width=True, theme=None, config={"displayModeBar": False})
     with note_col:
         with st.container(border=True):
             st.markdown("#### The pulse plot thickens")

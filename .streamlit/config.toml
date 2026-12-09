@@ -1,5 +1,9 @@
 [theme]
+base = "dark"
 primaryColor = "#67e8f9"
+backgroundColor = "#0b0d14"
+secondaryBackgroundColor = "#11141c"
+textColor = "#e8eaf0"
 
 [server]
 runOnSave = true
