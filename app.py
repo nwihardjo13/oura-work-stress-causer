@@ -22,7 +22,7 @@ DB_PATH = ROOT / "oura_work_stress.db"
 SETTINGS_PATH = ROOT / "connection_settings.json"
 TZ = ZoneInfo("Europe/London")
 
-st.set_page_config(page_title="Signal | Oura workday", page_icon="◌", layout="wide")
+st.set_page_config(page_title="The Workday Whodunit", page_icon="◌", layout="wide")
 
 st.markdown(
     """
@@ -456,7 +456,7 @@ def render_provider_connector(provider: str, label: str, days: int) -> None:
 
 # Sidebar: simple launchpad and local-only controls.
 with st.sidebar:
-    st.markdown('<div class="eyebrow">SIGNAL / LOCAL</div>', unsafe_allow_html=True)
+    st.markdown('<div class="eyebrow">YOUR LOCAL CASEFILE</div>', unsafe_allow_html=True)
     st.markdown("### Your data, in context")
     st.markdown('<div class="section-kicker">Connections</div>', unsafe_allow_html=True)
     fetch_data.load_dotenv()
@@ -642,4 +642,4 @@ else:
         st.markdown("### Your dashboard is ready for data")
         st.markdown("Use **Sync Oura now** in the sidebar. You can explore the layout first with **Sample dashboard**.")
 
-st.markdown("<div style='height:28px'></div><div class='hint' style='font-family:ui-monospace,SFMono-Regular,monospace'>SIGNAL · PRIVATE BY DEFAULT · BUILT FOR EXPLORATION</div>", unsafe_allow_html=True)
+st.markdown("<div style='height:28px'></div><div class='hint' style='font-family:ui-monospace,SFMono-Regular,monospace'>PRIVATE BY DEFAULT · BUILT FOR EXPLORATION</div>", unsafe_allow_html=True)
