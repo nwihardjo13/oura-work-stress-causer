@@ -38,7 +38,7 @@ st.markdown(
     .eyebrow { color:var(--cyan); font:500 11px ui-monospace, SFMono-Regular, monospace; letter-spacing:.16em; text-transform:uppercase; }
     .hero-title { font-size:clamp(32px,4vw,54px); font-weight:700; line-height:1.05; letter-spacing:-.06em; margin:.45rem 0 .55rem; }
     .hero-copy { color:var(--muted); font-size:14px; max-width:650px; line-height:1.6; }
-    .dashboard-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(190px,auto); align-items:start; gap:24px; margin-bottom:8px; }
+    .dashboard-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(190px,auto); align-items:start; gap:24px; margin-bottom:20px; }
     .hero-main, .hero-meta { min-width:0; }
     .hero-meta { display:flex; justify-content:flex-end; padding-top:8px; }
     .status-pill { display:inline-flex; align-items:center; gap:8px; max-width:100%; box-sizing:border-box; border:1px solid #354056; background:#131824; border-radius:999px; padding:8px 12px; color:#d7dbea; font:11px ui-monospace, SFMono-Regular, monospace; line-height:1.4; white-space:normal; overflow-wrap:anywhere; }
@@ -60,6 +60,8 @@ st.markdown(
     .source-row { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:4px 8px; padding:10px 0; border-bottom:1px solid #2a3040; font-size:12px; }
     .source-state { color:#a2abc0; font:10px ui-monospace, SFMono-Regular, monospace; text-align:right; }
     .stCaption { color:#9ba3b5 !important; }
+    [data-testid="stRadio"] label[data-baseweb="radio"] { align-items:center !important; gap:10px !important; }
+    [data-testid="stRadio"] label[data-baseweb="radio"] > div:first-child { width:20px !important; height:20px !important; flex:0 0 20px !important; display:flex !important; align-items:center !important; justify-content:center !important; }
     div[data-testid="stButton"] button:focus-visible, input:focus-visible { outline:2px solid #a78bfa; outline-offset:2px; }
     @media (max-width: 760px) {
       .block-container { padding:1.1rem 1rem 2rem; }
@@ -324,10 +326,6 @@ def metric_delta(daily: pd.DataFrame, column: str) -> str | None:
     return f"{formatted} vs prior day"
 
 
-def source_badge(label: str, state: str) -> None:
-    st.markdown(f'<div class="source-row"><span>{label}</span><span class="source-state">{state}</span></div>', unsafe_allow_html=True)
-
-
 def save_provider_config(provider: str, config: dict) -> None:
     settings = load_connection_settings()
     settings[provider] = config
@@ -338,7 +336,9 @@ def render_provider_connector(provider: str, label: str, days: int) -> None:
     config = load_connection_settings().get(provider, {})
     default_redirect, _ = work_connectors.REDIRECTS[provider]
     connected = bool((config.get("token") or {}).get("access_token"))
-    with st.expander(f"Set up {label}" if not connected else f"Manage {label}"):
+    credentials_ready = bool(config.get("client_id") and config.get("client_secret"))
+    state = "CONNECTED" if connected else "READY TO CONNECT" if credentials_ready else "NOT CONNECTED"
+    with st.expander(f"{label} · {state}"):
         if provider == "google":
             st.caption("In Google Cloud, enable Calendar API and create an OAuth web client. Add this exact redirect URI: http://localhost:8766/google/callback. Requests read-only event access.")
         elif provider == "github":
@@ -456,9 +456,8 @@ def render_provider_connector(provider: str, label: str, days: int) -> None:
 
 # Sidebar: simple launchpad and local-only controls.
 with st.sidebar:
-    st.markdown('<div class="eyebrow">YOUR LOCAL CASEFILE</div>', unsafe_allow_html=True)
-    st.markdown("### Your data, in context")
-    st.markdown('<div class="section-kicker">Connections</div>', unsafe_allow_html=True)
+    st.markdown('<div class="eyebrow">LOCAL DASHBOARD</div>', unsafe_allow_html=True)
+    st.markdown("### Your connections")
     fetch_data.load_dotenv()
     local_settings = load_connection_settings()
     token_exists = fetch_data.TOKEN_FILE.exists()
@@ -473,8 +472,8 @@ with st.sidebar:
         "View", ["Sample dashboard", "My Oura data"],
         index=1 if credentials_ready else 0, key="dashboard_view", label_visibility="collapsed",
     )
-    source_badge("Oura Ring", "CONNECTED" if token_exists else "NOT CONNECTED")
-    with st.expander("Set up Oura once", expanded=not credentials_ready):
+    oura_state = "CONNECTED" if token_exists else "READY TO CONNECT" if credentials_ready else "NOT CONNECTED"
+    with st.expander(f"Oura Ring · {oura_state}"):
         st.markdown("Create an OAuth app in the [Oura developer portal](https://developer.ouraring.com/) and set its callback to `http://localhost:8765/callback`.")
         with st.form("oura_connection_setup"):
             entered_client_id = st.text_input("Oura client ID", value=client_id)
@@ -501,11 +500,6 @@ with st.sidebar:
 
     sync_days = st.selectbox("Sync window", [7, 14, 30, 60, 90], index=2, format_func=lambda n: f"Last {n} days")
     for provider, label in (("google", "Google Calendar"), ("github", "GitHub / GHE"), ("slack", "Slack")):
-        provider_config = local_settings.get(provider, {})
-        provider_connected = bool((provider_config.get("token") or {}).get("access_token"))
-        provider_ready = bool(provider_config.get("client_id") and provider_config.get("client_secret"))
-        state = "CONNECTED" if provider_connected else "READY TO CONNECT" if provider_ready else "NOT CONNECTED"
-        source_badge(label, state)
         render_provider_connector(provider, label, sync_days)
     sync_clicked = st.button("Sync Oura now", width="stretch", disabled=not credentials_ready)
     if not credentials_ready:
