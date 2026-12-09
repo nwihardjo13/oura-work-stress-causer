@@ -38,7 +38,10 @@ st.markdown(
     .eyebrow { color:var(--cyan); font:500 11px ui-monospace, SFMono-Regular, monospace; letter-spacing:.16em; text-transform:uppercase; }
     .hero-title { font-size:clamp(32px,4vw,54px); font-weight:700; line-height:1.05; letter-spacing:-.06em; margin:.45rem 0 .55rem; }
     .hero-copy { color:var(--muted); font-size:14px; max-width:650px; line-height:1.6; }
-    .status-pill { display:inline-flex; align-items:center; gap:8px; border:1px solid #354056; background:#131824; border-radius:999px; padding:8px 12px; color:#d7dbea; font:11px ui-monospace, SFMono-Regular, monospace; }
+    .dashboard-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(190px,auto); align-items:start; gap:24px; margin-bottom:8px; }
+    .hero-main, .hero-meta { min-width:0; }
+    .hero-meta { display:flex; justify-content:flex-end; padding-top:8px; }
+    .status-pill { display:inline-flex; align-items:center; gap:8px; max-width:100%; box-sizing:border-box; border:1px solid #354056; background:#131824; border-radius:999px; padding:8px 12px; color:#d7dbea; font:11px ui-monospace, SFMono-Regular, monospace; line-height:1.4; white-space:normal; overflow-wrap:anywhere; }
     .status-dot { width:7px; height:7px; border-radius:50%; background:var(--cyan); box-shadow:0 0 12px #67e8f977; display:inline-block; }
     .section-kicker { color:#9ba3b5; font:500 11px ui-monospace, SFMono-Regular, monospace; letter-spacing:.12em; text-transform:uppercase; margin:1.1rem 0 .55rem; }
     [data-testid="stMetric"] { background:linear-gradient(145deg,#141924,#0e1119); border:1px solid #2a3040; border-radius:15px; padding:17px 19px; min-height:120px; }
@@ -54,11 +57,18 @@ st.markdown(
     .stTabs [aria-selected="true"] { color:#67e8f9 !important; }
     .hint { color:#a0a8bb; font-size:12px; line-height:1.55; }
     .demo-banner { border:1px solid #55446f; background:#1c1728; color:#c4b5fd; padding:10px 14px; border-radius:10px; font:12px ui-monospace, SFMono-Regular, monospace; margin:12px 0 18px; }
-    .source-row { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid #2a3040; font-size:12px; }
-    .source-state { color:#a2abc0; font:10px ui-monospace, SFMono-Regular, monospace; }
+    .source-row { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:4px 8px; padding:10px 0; border-bottom:1px solid #2a3040; font-size:12px; }
+    .source-state { color:#a2abc0; font:10px ui-monospace, SFMono-Regular, monospace; text-align:right; }
     .stCaption { color:#9ba3b5 !important; }
     div[data-testid="stButton"] button:focus-visible, input:focus-visible { outline:2px solid #a78bfa; outline-offset:2px; }
-    @media (max-width: 760px) { .block-container { padding:1.1rem 1rem 2rem; } .hero-title { font-size:36px; } }
+    @media (max-width: 760px) {
+      .block-container { padding:1.1rem 1rem 2rem; }
+      .hero-title { font-size:36px; }
+      .dashboard-hero { grid-template-columns:minmax(0,1fr); gap:12px; }
+      .hero-meta { justify-content:flex-start; padding-top:0; }
+      .status-pill { border-radius:12px; }
+      [data-testid="stPlotlyChart"] { min-width:0; max-width:100%; }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -108,6 +118,12 @@ def connect_db() -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """
     )
+    # Previous dashboard versions stored Oura's raw seconds in minute-labelled columns.
+    migration = conn.execute("SELECT value FROM sync_meta WHERE key='stress_units_seconds_to_minutes_v1'").fetchone()
+    if migration is None:
+        conn.execute("UPDATE daily_stress SET stress_high=ROUND(stress_high / 60.0) WHERE stress_high IS NOT NULL")
+        conn.execute("UPDATE daily_stress SET recovery_high=ROUND(recovery_high / 60.0) WHERE recovery_high IS NOT NULL")
+        conn.execute("INSERT INTO sync_meta(key,value) VALUES('stress_units_seconds_to_minutes_v1','done')")
     conn.commit()
     return conn
 
@@ -139,6 +155,15 @@ def fetch_all_pages(resource: str, params: dict[str, str], headers: dict[str, st
     return payload["data"]
 
 
+def oura_duration_minutes(seconds: int | float | None) -> int | None:
+    if seconds is None:
+        return None
+    value = float(seconds)
+    if not 0 <= value <= 86_400:
+        raise ValueError(f"Oura returned an invalid daily duration: {seconds!r} seconds")
+    return round(value / 60)
+
+
 def sync_oura(days: int, client_id: str, client_secret: str) -> tuple[int, int]:
     if not client_id or not client_secret:
         raise RuntimeError("Add OURA_CLIENT_ID and OURA_CLIENT_SECRET to .env first.")
@@ -154,7 +179,7 @@ def sync_oura(days: int, client_id: str, client_secret: str) -> tuple[int, int]:
     with connect_db() as conn:
         conn.executemany(
             "INSERT OR REPLACE INTO daily_stress(day, stress_high, recovery_high, day_summary) VALUES(?,?,?,?)",
-            [(r.get("day"), r.get("stress_high"), r.get("recovery_high"), r.get("day_summary")) for r in daily_rows if r.get("day")],
+            [(r.get("day"), oura_duration_minutes(r.get("stress_high")), oura_duration_minutes(r.get("recovery_high")), r.get("day_summary")) for r in daily_rows if r.get("day")],
         )
         conn.executemany(
             "INSERT OR REPLACE INTO heart_rate(timestamp, bpm, source) VALUES(?,?,?)",
@@ -212,21 +237,24 @@ def make_stress_chart(daily: pd.DataFrame) -> go.Figure:
                  hovertemplate="%{x|%b %d}<br>High recovery · %{customdata}<extra></extra>",
                  customdata=[format_minutes(v) for v in daily["recovery_high"]])
     max_value = pd.concat([daily["stress_high"], daily["recovery_high"]]).max(skipna=True)
-    max_minutes = max(60, int(max_value) if pd.notna(max_value) else 0)
-    # Keep the y-axis to about five labels so long durations stay legible.
+    # Each Oura daily duration is bounded by one day; cap the scale defensively.
+    max_minutes = min(24 * 60, max(60, int(max_value) if pd.notna(max_value) else 0))
+    # Keep the y-axis to about five labels and finish exactly at the day boundary.
     tick_step = max(30, ((max_minutes + 149) // 150) * 30)
-    tick_values = list(range(0, max_minutes + tick_step, tick_step))
+    tick_values = list(range(0, max_minutes + 1, tick_step))
+    if tick_values[-1] != max_minutes:
+        tick_values.append(max_minutes)
     tick_labels = []
     for value in tick_values:
         hours, minutes = divmod(value, 60)
         tick_labels.append("0" if value == 0 else f"{value}m" if hours == 0 else f"{hours}h" + (f" {minutes}m" if minutes else ""))
     fig.update_layout(
-        barmode="group", height=315, autosize=True, margin=dict(l=58, r=10, t=18, b=5),
+        barmode="group", height=300, autosize=True, margin=dict(l=58, r=10, t=18, b=12),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         font=dict(color="#adb5c8", family="Inter, system-ui, sans-serif", size=11),
         legend=dict(orientation="h", y=1.13, x=0, bgcolor="rgba(0,0,0,0)"),
-        xaxis=dict(showgrid=False, linecolor="#31384b", tickformat="%b %-d"),
-        yaxis=dict(title="duration", tickmode="array", tickvals=tick_values, ticktext=tick_labels,
+        xaxis=dict(showgrid=False, linecolor="#31384b", tickformat="%b %-d", tickmode="auto", nticks=6, automargin=True),
+        yaxis=dict(title="duration", range=[0, max_minutes], tickmode="array", tickvals=tick_values, ticktext=tick_labels,
                    automargin=True, tickfont=dict(size=10), gridcolor="#282f40", zeroline=False),
         bargap=.28,
     )
@@ -296,6 +324,10 @@ def metric_delta(daily: pd.DataFrame, column: str) -> str | None:
     return f"{formatted} vs prior day"
 
 
+def source_badge(label: str, state: str) -> None:
+    st.markdown(f'<div class="source-row"><span>{label}</span><span class="source-state">{state}</span></div>', unsafe_allow_html=True)
+
+
 def save_provider_config(provider: str, config: dict) -> None:
     settings = load_connection_settings()
     settings[provider] = config
@@ -306,7 +338,7 @@ def render_provider_connector(provider: str, label: str, days: int) -> None:
     config = load_connection_settings().get(provider, {})
     default_redirect, _ = work_connectors.REDIRECTS[provider]
     connected = bool((config.get("token") or {}).get("access_token"))
-    with st.popover(f"{label} · {'CONNECTED' if connected else 'NOT CONNECTED'}"):
+    with st.expander(f"Set up {label}" if not connected else f"Manage {label}"):
         if provider == "google":
             st.caption("In Google Cloud, enable Calendar API and create an OAuth web client. Add this exact redirect URI: http://localhost:8766/google/callback. Requests read-only event access.")
         elif provider == "github":
@@ -441,7 +473,8 @@ with st.sidebar:
         "View", ["Sample dashboard", "My Oura data"],
         index=1 if credentials_ready else 0, key="dashboard_view", label_visibility="collapsed",
     )
-    with st.popover(f"Oura Ring · {'CONNECTED' if token_exists else 'NOT CONNECTED'}"):
+    source_badge("Oura Ring", "CONNECTED" if token_exists else "NOT CONNECTED")
+    with st.expander("Set up Oura once", expanded=not credentials_ready):
         st.markdown("Create an OAuth app in the [Oura developer portal](https://developer.ouraring.com/) and set its callback to `http://localhost:8765/callback`.")
         with st.form("oura_connection_setup"):
             entered_client_id = st.text_input("Oura client ID", value=client_id)
@@ -468,6 +501,11 @@ with st.sidebar:
 
     sync_days = st.selectbox("Sync window", [7, 14, 30, 60, 90], index=2, format_func=lambda n: f"Last {n} days")
     for provider, label in (("google", "Google Calendar"), ("github", "GitHub / GHE"), ("slack", "Slack")):
+        provider_config = local_settings.get(provider, {})
+        provider_connected = bool((provider_config.get("token") or {}).get("access_token"))
+        provider_ready = bool(provider_config.get("client_id") and provider_config.get("client_secret"))
+        state = "CONNECTED" if provider_connected else "READY TO CONNECT" if provider_ready else "NOT CONNECTED"
+        source_badge(label, state)
         render_provider_connector(provider, label, sync_days)
     sync_clicked = st.button("Sync Oura now", width="stretch", disabled=not credentials_ready)
     if not credentials_ready:
@@ -510,15 +548,24 @@ else:
     daily, hr, meetings, last_sync = load_records()
 
 # Header
-left, right = st.columns([3, 1])
-with left:
-    st.markdown('<div class="eyebrow">PERSONAL WORKDAY SIGNALS</div>', unsafe_allow_html=True)
-    st.markdown('<div class="hero-title">The Workday Whodunit</div>', unsafe_allow_html=True)
-    st.markdown('<div class="hero-copy">Which calendar gremlins keep showing up when your pulse gets dramatic? Line up Oura clues with meetings, people and feature lore. Every workday leaves clues; let’s see who keeps making a cameo.</div>', unsafe_allow_html=True)
-with right:
-    st.markdown("<div style='height:20px'></div>", unsafe_allow_html=True)
-    label = "SAMPLE MODE · FICTIONAL DATA" if view == "Sample dashboard" else (f"SYNCED · {last_sync[:16].replace('T',' ')} UTC" if last_sync else "YOUR DATA · NOT SYNCED YET")
-    st.markdown(f'<div style="text-align:right"><span class="status-pill"><i class="status-dot"></i>{label}</span></div>', unsafe_allow_html=True)
+label = "SAMPLE MODE · FICTIONAL DATA"
+if view != "Sample dashboard":
+    if last_sync:
+        synced_at = datetime.fromisoformat(last_sync.replace("Z", "+00:00")).astimezone(TZ)
+        label = f"SYNCED · {synced_at:%d %b · %H:%M}"
+    else:
+        label = "YOUR DATA · NOT SYNCED YET"
+st.markdown(
+f"""<div class="dashboard-hero">
+  <div class="hero-main">
+    <div class="eyebrow">PERSONAL WORKDAY SIGNALS</div>
+    <div class="hero-title">The Workday Whodunit</div>
+    <div class="hero-copy">Which calendar gremlins keep showing up when your pulse gets dramatic? Line up Oura clues with meetings, people and feature lore. Every workday leaves clues; let’s see who keeps making a cameo.</div>
+  </div>
+  <div class="hero-meta"><span class="status-pill"><i class="status-dot"></i>{html.escape(label)}</span></div>
+</div>""",
+unsafe_allow_html=True,
+)
 
 if view == "Sample dashboard":
     st.markdown('<div class="demo-banner">PREVIEW DATA — readings, meetings and attendees below are fictional. Connect Oura to see your own physiology.</div>', unsafe_allow_html=True)

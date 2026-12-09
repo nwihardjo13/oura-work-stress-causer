@@ -11,7 +11,7 @@ The app uses Oura API v2 collection endpoints with OAuth 2.0 authorization-code 
 | Daily stress and recovery summaries | `GET https://api.ouraring.com/v2/usercollection/daily_stress` | `start_date`, `end_date` (inclusive, `YYYY-MM-DD`) |
 | Timestamped heart-rate samples | `GET https://api.ouraring.com/v2/usercollection/heartrate` | `start_datetime`, `end_datetime` (ISO 8601) |
 
-Requests use `Authorization: Bearer <access_token>`. Collection pages are accumulated using Oura's `next_token` query parameter until no next token is returned. Repeated pagination tokens and unsuccessful HTTP responses are treated as errors instead of silently accepting partial results. Sync inserts or replaces rows by their stable date or timestamp key.
+Requests use `Authorization: Bearer <access_token>`. Collection pages are accumulated using Oura's `next_token` query parameter until no next token is returned. Repeated pagination tokens and unsuccessful HTTP responses are treated as errors instead of silently accepting partial results. Oura's `stress_high` and `recovery_high` fields are durations in seconds; the dashboard converts them to rounded minutes before writing the local database. A one-time migration converts existing rows from the previous seconds-as-minutes storage bug. Sync inserts or replaces rows by their stable date or timestamp key.
 
 ### Oura OAuth lifecycle
 
