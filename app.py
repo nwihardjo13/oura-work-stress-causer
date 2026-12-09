@@ -30,7 +30,8 @@ st.markdown(
     :root { --ink:#e8eaf0; --muted:#9ba3b5; --panel:#11141c; --line:#2a3040; --cyan:#67e8f9; --violet:#a78bfa; --coral:#fb7185; }
     html, body, [class*="css"] { font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
     .stApp { background: radial-gradient(ellipse at 82% 0%, rgba(124,58,237,.14), transparent 38%), linear-gradient(rgba(120,132,160,.035) 1px,transparent 1px), linear-gradient(90deg,rgba(120,132,160,.035) 1px,transparent 1px), linear-gradient(180deg,#080a0f,#0b0d14 55%,#080a0f); background-size:auto,36px 36px,36px 36px,auto; color:var(--ink); }
-    [data-testid="stHeader"] { background:rgba(8,10,15,.96); backdrop-filter:blur(14px); border-bottom:1px solid rgba(42,48,64,.75); z-index:1000; }
+    [data-testid="stHeader"] { background:transparent; backdrop-filter:none; border-bottom:1px solid transparent; transition:background .2s ease, backdrop-filter .2s ease, border-color .2s ease; z-index:1000; }
+    html.has-scrolled [data-testid="stHeader"] { background:rgba(8,10,15,.94); backdrop-filter:blur(14px); border-bottom-color:rgba(42,48,64,.75); }
     [data-testid="stSidebar"] { background:#0b0e15; border-right:1px solid #222838; }
     [data-testid="stSidebar"] * { color:var(--ink); }
     .block-container { max-width:1420px; padding-top:4.25rem; padding-bottom:3rem; }
@@ -57,8 +58,9 @@ st.markdown(
     .stTabs [aria-selected="true"] { color:#67e8f9 !important; }
     .hint { color:#a0a8bb; font-size:12px; line-height:1.55; }
     .demo-banner { border:1px solid #55446f; background:#1c1728; color:#c4b5fd; padding:10px 14px; border-radius:10px; font:12px ui-monospace, SFMono-Regular, monospace; margin:12px 0 18px; }
-    .source-row { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:4px 8px; padding:10px 0; border-bottom:1px solid #2a3040; font-size:12px; }
-    .source-state { color:#a2abc0; font:10px ui-monospace, SFMono-Regular, monospace; text-align:right; }
+    [data-testid="stExpander"] summary [data-testid="stMarkdownContainer"] { flex:1; min-width:0; }
+    [data-testid="stExpander"] summary [data-testid="stMarkdownContainer"] p:has(code) { display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; margin:0; }
+    [data-testid="stExpander"] summary [data-testid="stMarkdownContainer"] code { flex:0 0 auto; color:#a2abc0; background:transparent; border:0; padding:0; font:10px ui-monospace, SFMono-Regular, monospace; white-space:nowrap; }
     .stCaption { color:#9ba3b5 !important; }
     [data-testid="stRadio"] label[data-baseweb="radio"] { align-items:center !important; gap:10px !important; }
     [data-testid="stRadio"] label[data-baseweb="radio"] > div:first-child { width:20px !important; height:20px !important; flex:0 0 20px !important; display:flex !important; align-items:center !important; justify-content:center !important; }
@@ -75,6 +77,22 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+st.html("""<script>
+(() => {
+  const updateHeader = () => {
+    const appScroller = document.querySelector('[data-testid="stAppViewContainer"]');
+    const scrollTop = Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, appScroller?.scrollTop || 0);
+    document.documentElement.classList.toggle('has-scrolled', scrollTop > 12);
+  };
+  if (!window.__workdayHeaderScrollHandler) {
+    window.__workdayHeaderScrollHandler = updateHeader;
+    window.addEventListener('scroll', updateHeader, { passive: true, capture: true });
+    document.addEventListener('scroll', updateHeader, { passive: true, capture: true });
+  }
+  updateHeader();
+})();
+</script>""", unsafe_allow_javascript=True)
 
 
 def load_connection_settings() -> dict:
@@ -326,10 +344,6 @@ def metric_delta(daily: pd.DataFrame, column: str) -> str | None:
     return f"{formatted} vs prior day"
 
 
-def source_badge(label: str, state: str) -> None:
-    st.markdown(f'<div class="source-row"><span>{label}</span><span class="source-state">{state}</span></div>', unsafe_allow_html=True)
-
-
 def save_provider_config(provider: str, config: dict) -> None:
     settings = load_connection_settings()
     settings[provider] = config
@@ -342,8 +356,7 @@ def render_provider_connector(provider: str, label: str, days: int) -> None:
     connected = bool((config.get("token") or {}).get("access_token"))
     credentials_ready = bool(config.get("client_id") and config.get("client_secret"))
     state = "CONNECTED" if connected else "READY TO CONNECT" if credentials_ready else "NOT CONNECTED"
-    source_badge(label, state)
-    with st.expander(f"Manage {label}" if connected else f"Set up {label}"):
+    with st.expander(f"{label}  `{state}`"):
         if provider == "google":
             st.caption("In Google Cloud, enable Calendar API and create an OAuth web client. Add this exact redirect URI: http://localhost:8766/google/callback. Requests read-only event access.")
         elif provider == "github":
@@ -478,8 +491,7 @@ with st.sidebar:
         index=1 if credentials_ready else 0, key="dashboard_view", label_visibility="collapsed",
     )
     oura_state = "CONNECTED" if token_exists else "READY TO CONNECT" if credentials_ready else "NOT CONNECTED"
-    source_badge("Oura Ring", oura_state)
-    with st.expander("Manage Oura Ring" if token_exists else "Set up Oura Ring"):
+    with st.expander(f"Oura Ring  `{oura_state}`"):
         st.markdown("Create an OAuth app in the [Oura developer portal](https://developer.ouraring.com/) and set its callback to `http://localhost:8765/callback`.")
         with st.form("oura_connection_setup"):
             entered_client_id = st.text_input("Oura client ID", value=client_id)
