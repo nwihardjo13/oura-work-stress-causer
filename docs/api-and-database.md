@@ -24,15 +24,18 @@ The default callback is `http://localhost:8765/callback`. Oura must have that ex
 
 ## Work-context APIs
 
-Every connector uses a local authorization-code callback, validates OAuth `state`, exchanges the authorization code from the user's browser, and stores the resulting token with the app credentials in `connection_settings.json`. Credentials and provider content remain on the local computer.
+OAuth-backed connectors use a local authorization-code callback, validate OAuth `state`, exchange the authorization code from the user's browser, and store the resulting token with app credentials in `connection_settings.json`. Manual Google Calendar file imports do not use OAuth. Credentials and provider content remain on the local computer.
 
 | Provider | Authorization and API | Callback / access requested | Imported data |
 | --- | --- | --- | --- |
-| Google Calendar | Google OAuth; `GET https://www.googleapis.com/calendar/v3/calendars/primary/events` | `http://localhost:8766/google/callback`; `calendar.events.readonly` | Primary calendar event title, time window, attendee names/emails, and link |
+| Google Calendar API | Google OAuth; `GET https://www.googleapis.com/calendar/v3/calendars/primary/events` | `http://localhost:8766/google/callback`; `calendar.events.readonly` | Primary calendar event title, time window, attendee names/emails, and link |
+| Google Calendar file | Local `.ics` or Google Takeout `.zip` upload | None; no OAuth needed | Events in the selected past sync window, including title, time, attendees, and link when present |
 | GitHub Enterprise Server | Instance OAuth; REST API at `{instance}/api/v3` | `http://localhost:8767/github/callback`; GitHub App with repository Metadata and Contents read-only permissions, installed only on selected repos | Selected repositories' commit message, author, timestamp, SHA-derived ID, and URL |
 | Slack | Slack OAuth v2; `conversations.list`, `conversations.history`, `conversations.replies`, `users.list` | Public HTTPS redirect ending `/slack/callback`, forwarded to local port 8768; bot scopes `channels:read`, `channels:history`, `groups:read`, `groups:history`, `users:read` | Only selected channels the bot has joined; message text, author, channel, timestamp, thread replies, and permalink |
 
 Google Calendar sync reads the primary calendar for the selected 7–90 day window. Google must have Calendar API enabled and the OAuth callback registered. For a consent screen in testing mode, add the account as a test user.
+
+Manual calendar import accepts `.ics` files and `.zip` archives containing `.ics` files. Recurring events are expanded only within the selected past window. Records are saved to `work_context` with provider `google_ical`; stable event keys make repeat uploads update existing records.
 
 For GHE, enter the instance origin (for example `https://ghe.example.com`). The dashboard lists repositories accessible to the GitHub App user token; the user selects which repositories are synced. GitHub App repository permissions should remain read-only.
 
@@ -79,7 +82,7 @@ This is populated by the dashboard's manual meeting-context form.
 
 | Column | SQLite type | Meaning |
 | --- | --- | --- |
-| `provider` | `TEXT NOT NULL` | Source: `google`, `github`, or `slack` |
+| `provider` | `TEXT NOT NULL` | Source: `google`, `google_ical`, `github`, or `slack` |
 | `external_id` | `TEXT NOT NULL` | Provider-derived stable record key |
 | `start_at` | `TEXT NOT NULL` | Event/activity time as ISO 8601 text |
 | `end_at` | `TEXT NOT NULL` | Event end time; point activities use a short display window |

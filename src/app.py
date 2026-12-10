@@ -11,6 +11,7 @@ import streamlit as st
 
 import fetch_data
 import work_connectors
+from calendar_import import CalendarImportError, parse_calendar_export
 from app_config import SETTINGS_PATH, TZ
 from dashboard_charts import as_local, format_minutes, make_hr_chart, make_stress_chart, metric_delta
 from data_store import connect_db, load_records, sample_data, sync_oura
@@ -26,7 +27,7 @@ PLOTLY_ZOOM_CONFIG = {
 st.markdown(
     """
     <style>
-    :root { --ink:#e8eaf0; --muted:#9ba3b5; --panel:#11141c; --line:#2a3040; --cyan:#67e8f9; --violet:#a78bfa; --coral:#fb7185; }
+    :root { --ink:#e8eaf0; --muted:#9ba3b5; --panel:#11141c; --line:#2a3040; --cyan:#67e8f9; --violet:#a78bfa; --coral:#fb7185; --action:#2f6972; --action-hover:#377780; }
     html, body, [class*="css"] { font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
     .stApp { background: radial-gradient(ellipse at 82% 0%, rgba(124,58,237,.14), transparent 38%), linear-gradient(rgba(120,132,160,.035) 1px,transparent 1px), linear-gradient(90deg,rgba(120,132,160,.035) 1px,transparent 1px), linear-gradient(180deg,#080a0f,#0b0d14 55%,#080a0f); background-size:auto,36px 36px,36px 36px,auto; color:var(--ink); }
     [data-testid="stHeader"] { background:transparent !important; background-color:transparent !important; backdrop-filter:none !important; border-bottom:1px solid transparent; transition:background .2s ease, backdrop-filter .2s ease, border-color .2s ease; z-index:1000; }
@@ -49,9 +50,10 @@ st.markdown(
     [data-testid="stMetricValue"] { color:#eef0f7; letter-spacing:-.05em; font-weight:700; }
     [data-testid="stMetricDelta"] { font:11px ui-monospace, SFMono-Regular, monospace; }
     [data-testid="stVerticalBlockBorderWrapper"] { border-color:#2a3040 !important; border-radius:16px !important; background:rgba(15,18,27,.88); }
-    div[data-testid="stButton"] button { border-radius:10px; border:1px solid #22d3ee !important; background:#22d3ee !important; color:#07131a !important; font-weight:800; min-height:42px; }
-    div[data-testid="stButton"] button:hover { background:#67e8f9 !important; border-color:#67e8f9 !important; color:#07131a !important; }
-    div[data-testid="stFormSubmitButton"] button { border-radius:9px; border:1px solid #22d3ee !important; background:#22d3ee !important; color:#07131a !important; font-weight:800; }
+    div[data-testid="stButton"] button { border-radius:10px; border:1px solid var(--action) !important; background:var(--action) !important; color:#f2f5f6 !important; font-weight:800; min-height:42px; }
+    div[data-testid="stButton"] button:hover { background:var(--action-hover) !important; border-color:var(--action-hover) !important; color:#f2f5f6 !important; }
+    div[data-testid="stFormSubmitButton"] button { border-radius:9px; border:1px solid var(--action) !important; background:var(--action) !important; color:#f2f5f6 !important; font-weight:800; }
+    div[data-testid="stFormSubmitButton"] button:hover { background:var(--action-hover) !important; border-color:var(--action-hover) !important; color:#f2f5f6 !important; }
     .stTabs [data-baseweb="tab-list"] { gap:8px; border-bottom:1px solid #2a3040; }
     .stTabs [data-baseweb="tab"] { color:#9ba3b5; font-size:13px; padding:12px 16px; }
     .stTabs [aria-selected="true"] { color:#67e8f9 !important; }
@@ -146,10 +148,36 @@ def render_provider_connector(provider: str, label: str, days: int) -> None:
     default_redirect, _ = work_connectors.REDIRECTS[provider]
     connected = bool((config.get("token") or {}).get("access_token"))
     credentials_ready = bool(config.get("client_id") and config.get("client_secret"))
-    state = "CONNECTED" if connected else "READY TO CONNECT" if credentials_ready else "NOT CONNECTED"
+    file_imported = False
+    if provider == "google":
+        with connect_db() as conn:
+            file_imported = conn.execute("SELECT 1 FROM work_context WHERE provider='google_ical' LIMIT 1").fetchone() is not None
+    state = "CONNECTED" if connected else "FILE IMPORTED" if file_imported else "READY TO CONNECT" if credentials_ready else "NOT CONNECTED"
     with st.expander(f"{label}  `{state}`"):
         if provider == "google":
-            st.caption("In Google Cloud, enable Calendar API and create an OAuth web client. Add this exact redirect URI: http://localhost:8766/google/callback. Requests read-only event access.")
+            st.markdown("**Import a calendar file**")
+            st.caption(f"Upload an `.ics` export or Google Takeout `.zip`. It imports the past {days} days and does not need OAuth.")
+            import_notice = st.session_state.pop("_google_calendar_import_notice", None)
+            if import_notice:
+                st.success(import_notice)
+            calendar_file = st.file_uploader("Calendar export", type=["ics", "zip"], max_upload_size=20, key="google_calendar_file")
+            import_file = st.button("Import calendar export", key="google_calendar_file_import", disabled=calendar_file is None, width="stretch")
+            if import_file and calendar_file is not None:
+                try:
+                    calendar_records = parse_calendar_export(calendar_file.name, calendar_file.getvalue(), days)
+                    if not calendar_records:
+                        st.info(f"No calendar events found in the past {days} days.")
+                    else:
+                        with connect_db() as conn:
+                            imported = work_connectors.store_records(conn, calendar_records)
+                        st.session_state["_google_calendar_import_notice"] = f"Imported {imported:,} calendar events. Re-importing the same export updates existing events."
+                        st.rerun()
+                except CalendarImportError as exc:
+                    st.error(str(exc))
+                except Exception as exc:
+                    st.error(f"Calendar import failed: {exc}")
+
+            st.caption("OAuth option: enable Calendar API and create a web client in Google Cloud. Add this exact redirect URI: http://localhost:8766/google/callback. Requests read-only event access.")
         elif provider == "github":
             st.caption("Create a GitHub App on your GHE instance. Set the callback below, grant Repository Metadata: read-only and Contents: read-only, then install it only on the repositories you want to inspect.")
         else:
@@ -420,7 +448,7 @@ if not daily.empty:
                 for _, row in ordered.head(8).iterrows():
                     topic_text = html.escape(str(row['topic'] or 'Meeting'))
                     people_text = html.escape(str(row['people'] or 'No attendees listed'))
-                    provider_label = {"google": "Calendar", "github": "GHE", "slack": "Slack", "manual": "Manual", "sample": "Sample"}.get(row.get("provider", "manual"), "Context")
+                    provider_label = {"google": "Calendar", "google_ical": "Calendar file", "github": "GHE", "slack": "Slack", "manual": "Manual", "sample": "Sample"}.get(row.get("provider", "manual"), "Context")
                     st.markdown(f"**{topic_text}**  <span class='hint'>{as_local(row['start_at']).strftime('%H:%M')} · {provider_label} · {people_text}</span>", unsafe_allow_html=True)
                 if len(ordered) > 8:
                     st.caption(f"Plus {len(ordered) - 8} more clues for this day.")

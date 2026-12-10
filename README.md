@@ -39,6 +39,8 @@ Connections live in the dashboard sidebar. For each provider, save its app crede
 2. If Google's consent screen is in testing mode, add your Google account as a test user.
 3. Expand **Google Calendar** in the dashboard, enter the client ID and secret, save, then connect and sync. The app reads events from your primary calendar using the read-only `calendar.events.readonly` scope, including attendee names where supplied.
 
+To import without OAuth, export a calendar as an `.ics` file or use Google Takeout to download a `.zip`. Expand **Google Calendar**, upload the export under **Import a calendar file**, and click **Import calendar export**. This imports events from the selected past sync window; uploading the same export again updates them.
+
 ### GitHub Enterprise Server
 
 1. On your GHE instance, create a GitHub App. Set its callback URL to `http://localhost:8767/github/callback`. Give it **Metadata: read-only** and **Contents: read-only** repository permissions, then install it only on repositories you want included.
